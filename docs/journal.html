@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f766e">
+<title>Trade Journal</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#5d6675;--bd:#dde1e7;--ac:#0f766e;--ac2:#fff;--g:#15803d;--y:#a16207;--r:#b91c1c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1116;--card:#171b22;--tx:#e8ebf0;--mut:#9aa3b2;--bd:#2a303a;--ac:#2dd4bf;--ac2:#06201c;--g:#4ade80;--y:#facc15;--r:#f87171;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1116;--card:#171b22;--tx:#e8ebf0;--mut:#9aa3b2;--bd:#2a303a;--ac:#2dd4bf;--ac2:#06201c;--g:#4ade80;--y:#facc15;--r:#f87171;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:12px 12px 80px;max-width:560px;margin:0 auto}
+h1{font-size:19px;margin:6px 0 2px}h2{font-size:15px;margin:14px 0 4px}.sub{color:var(--mut);font-size:12.5px;margin-bottom:10px}a{color:var(--ac)}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:11px 12px;border-radius:10px;text-decoration:none;text-align:center;display:inline-block}
+.pri{background:var(--ac);color:var(--ac2);border-color:var(--ac);font-weight:600}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin:10px 0;overflow:hidden}
+label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,textarea{width:100%;min-width:0;max-width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx)}
+input,select{height:44px}
+.stack>div,.stack>.pair{margin-top:10px}.stack>div:first-child{margin-top:0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}.pair>div{min-width:0;margin-top:0!important}
+@media (max-width:359px){.pair{grid-template-columns:1fr}}
+input[type=date],input[type=time]{display:block;width:100%;min-width:0;max-width:100%}
+label{line-height:1.25;min-height:15px}
+.steps p{margin:6px 0}
+.tk{font-weight:700;font-size:17px}.badge{font-size:13px;padding:2px 9px;border-radius:99px;border:1px solid currentColor;white-space:nowrap;font-weight:600}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.g{color:var(--g)}.y{color:var(--y)}.r{color:var(--r)}.mut{color:var(--mut);font-size:12.5px}
+.acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.acts>*{flex:1 1 auto;padding:9px 10px;font-size:14px}
+.warn{font-size:12px;color:var(--mut);border-left:3px solid var(--y);padding-left:8px;margin:12px 0}
+.k{margin-top:6px}
+body.locked #app{display:none}
+.hide{display:none}
+.dsec{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd);font-size:13.5px}.dsec>summary{cursor:pointer}
+</style>
+</head>
+<body>
+<h1>Trade Journal</h1>
+<div class="sub">Log your trades from the screener, and see whether its scores predicted your results.<br><a href="index.html">Back to the screener</a></div>
+<div id="lock" class="card hide"><h2 style="margin-top:0">Enter the password</h2><div class="mut" style="margin-bottom:8px">The data on this page is encrypted. Enter the password to unlock it on this device.</div><input id="pw" type="password" autocomplete="current-password"><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="pwr" type="checkbox" checked style="width:22px;height:22px;flex:none"> Remember on this device</label><div class="acts"><button class="pri" id="pwb">Unlock</button></div><div class="mut" id="pwm" style="margin-top:6px"></div></div>
+<div id="app">
+
+
+<details class="card steps"><summary style="font-weight:600;cursor:pointer">How this page works</summary>
+<p><strong>1. Add a trade:</strong> When you buy, enter the ticker, buy price and stop loss. If the stock is in today’s scan, its score and decision are filled in for you.</p>
+<p><strong>2. Close the trade:</strong> When you sell, open the trade below, enter the sell price and tap Close trade.</p>
+<p><strong>3. Sync to your private repo (set up once):</strong> Under Private repo sync, open Token and repo settings and enter your data repo and a token. After that, every change is saved to <strong>trades.json</strong> in the private repo automatically. Without sync, trades stay only in this browser.</p>
+<p><strong>4. What the model does with it:</strong> The weekly job reads trades.json and writes your realized results by score into the private repo’s report.json. The Predictability box on this page shows the same numbers right away.</p>
+</details>
+
+<div class="card"><h2 style="margin-top:0">Add a trade</h2>
+<div class="stack">
+<div><label>Ticker</label><input id="t" autocapitalize="characters" placeholder="For example OCGN"></div>
+<div class="mut" id="snap"></div>
+<div><label>Buy date</label><input id="bd" type="date"></div>
+<div class="pair"><div><label>Buy price $</label><input id="bp" type="number" step="0.001" inputmode="decimal"></div><div><label>Shares</label><input id="q" type="number" inputmode="numeric"></div></div>
+<div class="pair"><div><label>Stop loss $</label><input id="sp" type="number" step="0.001" inputmode="decimal"></div><div><label>Sell price $ (empty if open)</label><input id="sl" type="number" step="0.001" inputmode="decimal"></div></div>
+<details class="dsec"><summary>More fields (sell price, score, notes)</summary><div class="stack" style="margin-top:8px">
+<div><label>Sell date (used only if you entered a sell price)</label><input id="sd" type="date"></div>
+<div class="pair"><div><label>Screener score (0–100)</label><input id="sc" type="number" inputmode="numeric"></div><div><label>Decision at entry</label><select id="dc"><option value="">Unknown</option><option>Qualified entry</option><option>Watchlist</option><option>Wait</option><option>Reject</option><option>Data check failed</option></select></div></div>
+<div><label>Notes (optional)</label><input id="nt"></div>
+</div></details>
+</div>
+<div class="acts"><button class="pri" id="add">Add trade</button></div>
+<div class="mut" id="msg" style="margin-top:6px"></div></div>
+
+<div class="card" id="stats"></div>
+<h2>Your trades</h2>
+<div id="list"></div>
+
+<div class="card steps"><h2 style="margin-top:0">Private repo sync</h2>
+<div class="mut" id="sync"></div>
+<details style="margin-top:6px"><summary class="mut" style="cursor:pointer">How editing and loading work</summary><div class="mut" style="margin-top:4px"><strong>Editing:</strong> Use a trade’s Edit button. If you change trades.json in the private repo instead, tap Load trades from the repo (repo values win). With automatic saving on, your next change here overwrites the repo file with this browser’s trades, so load first.</div></details>
+<div class="acts"><button id="cn" class="pri">Save now</button><button id="cl">Load trades from the repo</button><button id="cs">Save settings and test</button></div>
+<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Token and repo settings</summary>
+<div class="mut" style="margin:8px 0">
+<strong>One-time setup:</strong><br>
+1. On GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens.<br>
+2. Choose Generate new token. Set an expiry date.<br>
+3. Under Repository access, choose Only select repositories and pick your private data repo.<br>
+4. Under Permissions, set Contents to Read and write.<br>
+5. Copy the token, then enter it below with your repo name, for example username/squeeze-data.<br>
+6. Tap Save settings and test.<br>
+<strong>Safety:</strong> The token is kept only in this browser and is sent only to GitHub. If you lose the phone, revoke the token.</div>
+<div class="stack">
+<div><label>Private data repo (username/name)</label><input id="cr" autocapitalize="none" placeholder="username/squeeze-data"></div>
+<div><label>Token</label><input id="ct" type="password" autocomplete="off" placeholder="github_pat_..."></div>
+<div><label style="display:flex;gap:8px;align-items:center"><input id="ca" type="checkbox" style="width:22px;height:22px;flex:none"> Save automatically after every change</label></div>
+</div></details>
+<details style="margin-top:8px"><summary class="mut" style="cursor:pointer">Manual export or import (backup)</summary>
+<textarea id="io" rows="5" style="margin-top:6px"></textarea>
+<div class="acts"><button id="exp">Show export</button><button id="cp">Copy</button><button id="imp">Import</button></div>
+<div class="mut" id="iomsg" style="margin-top:6px"></div></details>
+</div>
+
+<details class="card"><summary style="font-weight:600;cursor:pointer">Notes and risks</summary><div class="warn"><strong>Small samples:</strong> A few trades prove nothing. Wins and losses on a handful of trades are mostly luck.<br>
+<strong>Bias:</strong> You choose which signals to trade, so these results are not a test of the whole screener. The screener’s own track record on the main page uses every scan.<br>
+<strong>Not advice:</strong> This is not financial advice, and the author is not a financial advisor.</div></details>
+</div>
+<script>
+(function(){
+var K="sq_trades_v1",T=[],D={stocks:[]},EDIT=null;
+try{var r=localStorage.getItem(K);if(r)T=JSON.parse(r)||[]}catch(e){}
+var CK="sq_sync_v1",C={repo:"",token:"",auto:true},timer=null;
+try{C=Object.assign(C,JSON.parse(localStorage.getItem(CK)||"{}"))}catch(e){}
+var PWK="sq_pw";
+function savedPw(){try{return localStorage.getItem(PWK)||sessionStorage.getItem(PWK)||""}catch(e){return""}}
+async function decrypt(enc,pw){var te=new TextEncoder(),b=function(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0)})};
+ var km=await crypto.subtle.importKey("raw",te.encode(pw),"PBKDF2",false,["deriveKey"]);
+ var key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b(enc.salt),iterations:enc.iter,hash:"SHA-256"},km,{name:"AES-GCM",length:256},false,["decrypt"]);
+ return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:b(enc.iv)},key,b(enc.ct))))}
+function askPw(enc){document.body.classList.add("locked");$("lock").classList.remove("hide");
+ return new Promise(function(res){$("pwb").onclick=async function(){var pw=$("pw").value;if(!pw)return;$("pwm").textContent="Checking…";
+  try{var d=await decrypt(enc,pw);try{($("pwr").checked?localStorage:sessionStorage).setItem(PWK,pw)}catch(e){}
+   document.body.classList.remove("locked");$("lock").classList.add("hide");$("pwm").textContent="";res(d)}catch(e){$("pwm").textContent="Wrong password. Try again."}};
+  $("pw").onkeydown=function(ev){if(ev.key==="Enter")$("pwb").onclick()}})}
+async function getData(name,ask){var r=await fetch(name+".enc.json?"+Date.now(),{cache:"no-store"});
+ if(r.ok){var enc=await r.json(),pw=savedPw();if(pw){try{return await decrypt(enc,pw)}catch(e){}}return ask?await askPw(enc):null}
+ r=await fetch(name+".json?"+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}
+function sv(){try{localStorage.setItem(K,JSON.stringify(T))}catch(e){}if(C.auto&&C.repo&&C.token){clearTimeout(timer);timer=setTimeout(push,800)}}
+function b64(x){return btoa(unescape(encodeURIComponent(x)))}
+function unb64(x){return decodeURIComponent(escape(atob(String(x).replace(/\s/g,""))))}
+function gh(method,body){return fetch("https://api.github.com/repos/"+C.repo+"/contents/trades.json"+(method==="GET"?"?t="+Date.now():""),{cache:method==="GET"?"no-store":"default",method:method,headers:{"Authorization":"Bearer "+C.token,"Accept":"application/vnd.github+json","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined})}
+function why(st){return st===401?"GitHub rejected the token. Create a new one.":st===403?"The token lacks permission. It needs Contents: Read and write.":st===404?"Repo or file not found. Check the repo name and that the token can access it.":st===409||st===422?"GitHub reported a conflict. Try Save now again.":"GitHub returned error "+st+"."}
+function say(t,bad){$("sync").innerHTML=(bad?'<span class="r">':"")+esc(t)+(bad?"</span>":"")}
+var pushing=false;
+async function push(){if(!C.repo||!C.token){say("Enter the repo and token first.",true);return false}
+ if(pushing){clearTimeout(timer);timer=setTimeout(push,1500);return false}pushing=true;
+ say("Saving to the private repo…");
+ try{for(var tries=0;tries<3;tries++){
+   var g=await gh("GET"),sha=null;
+   if(g.ok){sha=(await g.json()).sha}else if(g.status!==404){say(why(g.status),true);return false}
+   var body={message:"Update trades from the journal",content:b64(JSON.stringify(T,null,1))};if(sha)body.sha=sha;
+   var p=await gh("PUT",body);
+   if(p.ok){var d=new Date();say("Saved to the private repo at "+pad(d.getHours())+":"+pad(d.getMinutes())+" ("+T.length+(T.length===1?" trade":" trades")+").");return true}
+   if((p.status===409||p.status===422)&&tries<2){await new Promise(function(r){setTimeout(r,700*(tries+1))});continue}
+   var m="";try{m=String((await p.json()).message||"").split("\n")[0]}catch(e){}
+   say(why(p.status)+(m?" GitHub said: "+m:""),true);return false}}
+ catch(e){say("Could not reach GitHub. Check your connection.",true);return false}
+ finally{pushing=false}}
+async function pull(){if(!C.repo||!C.token){say("Enter the repo and token first.",true);return}
+ say("Loading from the private repo…");
+ try{var g=await gh("GET");if(g.status===404){say("No trades.json in the repo yet. Add a trade, then Save now.");return}
+  if(!g.ok){say(why(g.status),true);return}
+  var a=JSON.parse(unb64((await g.json()).content)),byId={},n=0,u=0;if(!Array.isArray(a))throw 0;
+  T.forEach(function(t){byId[t.id]=t});a.forEach(function(t){if(!(t&&t.t&&t.bp>0))return;if(byId[t.id]){Object.assign(byId[t.id],t);u++}else{T.push(t);byId[t.id]=t;n++}});
+  try{localStorage.setItem(K,JSON.stringify(T))}catch(e){}EDIT=null;render();say("Loaded from the private repo: "+u+" updated, "+n+" added (repo values win).")}
+ catch(e){say("Could not read trades.json from the repo.",true)}}
+function $(i){return document.getElementById(i)}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function pad(n){return(n<10?"0":"")+n}
+function today(){var d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+function px(p){return"$"+(p<1?(+p).toFixed(3):(+p).toFixed(2))}
+function pc(x){return(x>=0?"+":"")+(x*100).toFixed(1)+"%"}
+function num(i){var v=parseFloat($(i).value);return isFinite(v)?v:null}
+function closed(t){return t.sell>0}
+function ret(t){return t.sell/t.bp-1}
+function rmult(t){return t.stop>0&&t.stop<t.bp?(t.sell-t.bp)/(t.bp-t.stop):null}
+function mean(a){return a.length?a.reduce(function(x,y){return x+y},0)/a.length:null}
+function ranks(a){var o=a.map(function(v,i){return[v,i]}).sort(function(x,y){return x[0]-y[0]}),r=new Array(a.length),i=0;
+ while(i<o.length){var j=i;while(j+1<o.length&&o[j+1][0]===o[i][0])j++;for(var k=i;k<=j;k++)r[o[k][1]]=(i+j)/2+1;i=j+1}return r}
+function corr(x,y){var rx=ranks(x),ry=ranks(y),mx=mean(rx),my=mean(ry),a=0,b=0,c=0;for(var i=0;i<rx.length;i++){a+=(rx[i]-mx)*(ry[i]-my);b+=Math.pow(rx[i]-mx,2);c+=Math.pow(ry[i]-my,2)}return b&&c?a/Math.sqrt(b*c):null}
+
+function stats(){var c=T.filter(closed),o=T.length-c.length;
+ if(!c.length){$("stats").innerHTML="<strong>Predictability:</strong> No closed trades yet. Add a sell price to a trade to see results.<br><strong>Open trades:</strong> "+o;return}
+ var w=c.filter(function(t){return ret(t)>0}),l=c.filter(function(t){return ret(t)<=0}),rs=c.map(rmult).filter(function(v){return v!=null}),
+ gw=w.reduce(function(s,t){return s+(t.q?(t.sell-t.bp)*t.q:ret(t))},0),gl=-l.reduce(function(s,t){return s+(t.q?(t.sell-t.bp)*t.q:ret(t))},0),
+ pnl=c.reduce(function(s,t){return s+(t.q?(t.sell-t.bp)*t.q:0)},0);
+ var h="<strong>Closed trades:</strong> "+c.length+" · <strong>Open:</strong> "+o+
+ "<br><strong>Win rate:</strong> "+(w.length/c.length*100).toFixed(0)+"%"+
+ "<br><strong>Average return:</strong> "+pc(mean(c.map(ret)))+
+ "<br><strong>Total profit or loss:</strong> "+(pnl>=0?"+":"-")+"$"+Math.abs(pnl).toFixed(2);
+ var more="<strong>Average win:</strong> "+(w.length?pc(mean(w.map(ret))):"?")+" · <strong>Average loss:</strong> "+(l.length?pc(mean(l.map(ret))):"?")+
+ (rs.length?"<br><strong>Average R:</strong> "+mean(rs).toFixed(2)+" (1 R = your planned risk)":"")+
+ (gl>0?"<br><strong>Profit factor:</strong> "+(gw/gl).toFixed(2)+" (above 1 means gains beat losses)":"");
+ var B=[["70 and above",function(s){return s>=70}],["50 to 69",function(s){return s>=50&&s<70}],["Below 50",function(s){return s<50}]];
+ var h2='<div><strong>Predictability (results by screener score at entry):</strong>';
+ B.forEach(function(b){var g=c.filter(function(t){return t.score!=null&&b[1](t.score)});h2+="<br><strong>"+b[0]+":</strong> "+(g.length?g.length+(g.length===1?" trade":" trades")+", win rate "+(g.filter(function(t){return ret(t)>0}).length/g.length*100).toFixed(0)+"%, average return "+pc(mean(g.map(ret))):"No trades")});
+ var ns=c.filter(function(t){return t.score==null});if(ns.length)h2+="<br><strong>No score recorded:</strong> "+ns.length+(ns.length===1?" trade":" trades");
+ var sc=c.filter(function(t){return t.score!=null}),cr=sc.length>=8?corr(sc.map(function(t){return t.score}),sc.map(ret)):null;
+ h2+="<br><strong>Score versus return (rank correlation):</strong> "+(cr==null?"Needs at least 8 trades with a score":cr.toFixed(2)+" (0 means no link, 1 means higher scores always did better)")+"</div>";
+ var v=c.length<20?'<strong class="y">Verdict:</strong> Too few closed trades to judge the screener. Treat these numbers as a starting point.':
+  cr!=null&&cr>=0.3?'<strong class="g">Verdict:</strong> Higher-scored trades did better so far, which is encouraging.':
+  cr!=null&&cr<=-0.1?'<strong class="r">Verdict:</strong> Higher-scored trades did worse so far. The score is not helping yet.':
+  '<strong class="y">Verdict:</strong> No clear link between score and results yet.';
+ $("stats").innerHTML=h+'<div style="margin-top:10px">'+v+'</div><details class="dsec"><summary><strong>More statistics</strong></summary>'+more+'<div style="margin-top:8px">'+h2+'</div></details>'}
+
+function editForm(t){return'<div class="stack" style="margin-top:8px"><div><label>Shares</label><input type="number" inputmode="numeric" data-e="q" value="'+(t.q||"")+'"></div><div><label>Buy price $</label><input type="number" step="0.001" inputmode="decimal" data-e="bp" value="'+t.bp+'"></div><div><label>Stop loss $</label><input type="number" step="0.001" inputmode="decimal" data-e="stop" value="'+(t.stop||"")+'"></div><div><label>Sell price $ (empty if still open)</label><input type="number" step="0.001" inputmode="decimal" data-e="sell" value="'+(t.sell||"")+'"></div><div><label>Sell date</label><input type="date" data-e="sd" value="'+(t.sd||today())+'"></div></div><div class="acts"><button class="pri" data-save="'+t.id+'">Save changes</button><button data-cancel="1">Cancel</button></div>'}
+function render(){stats();
+ var o="";if(!T.length)o='<div class="card mut">No trades yet. Add one above.</div>';
+ T.slice().sort(function(a,b){return(b.bd||"").localeCompare(a.bd||"")}).forEach(function(t){var cl=closed(t),rr=cl?ret(t):null,rm=cl?rmult(t):null;
+  o+='<div class="card"><div class="top"><span class="tk">'+esc(t.t)+'</span><span class="badge '+(cl?(rr>0?"g":"r"):"y")+'">'+(cl?pc(rr):"Open")+"</span></div>"+
+  '<div class="k"><strong>Bought:</strong> '+(t.q?t.q+" shares at ":"")+px(t.bp)+" on "+esc(t.bd||"?")+
+  (t.stop?"<br><strong>Stop loss:</strong> "+px(t.stop):"")+
+  (cl?"<br><strong>Sold:</strong> "+px(t.sell)+" on "+esc(t.sd||"?")+"<br><strong>Result:</strong> "+pc(rr)+(t.q?" ("+((t.sell-t.bp)*t.q>=0?"+":"-")+"$"+Math.abs((t.sell-t.bp)*t.q).toFixed(2)+")":"")+(rm!=null?"<br><strong>R multiple:</strong> "+rm.toFixed(2):""):"")+
+  '<details class="dsec"><summary>More details</summary><strong>Screener at entry:</strong> '+(t.score!=null?"Score "+t.score:"No score")+(t.decision?", "+esc(t.decision):"")+(t.est50!=null?", model chance of +50%: "+(t.est50*100).toFixed(1)+"%":"")+
+  (t.note?"<br><strong>Notes:</strong> "+esc(t.note):"")+"</details></div>"+
+  (EDIT===t.id?editForm(t):cl?"":'<div class="stack" style="margin-top:8px"><div><label>Sell price $</label><input type="number" step="0.001" inputmode="decimal" data-sp="'+t.id+'"></div><div><label>Sell date</label><input type="date" data-sd="'+t.id+'" value="'+today()+'"></div></div><div class="acts"><button class="pri" data-close="'+t.id+'">Close trade</button><button data-edit="'+t.id+'">Edit</button><button data-del="'+t.id+'">Delete</button></div>')+
+  (cl&&EDIT!==t.id?'<div class="acts"><button data-edit="'+t.id+'">Edit</button><button data-del="'+t.id+'">Delete</button></div>':"")+"</div>"});
+ $("list").innerHTML=o;
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-edit]"),function(b){b.onclick=function(){EDIT=b.getAttribute("data-edit");render()}});
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-cancel]"),function(b){b.onclick=function(){EDIT=null;render()}});
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-save]"),function(b){b.onclick=function(){var id=b.getAttribute("data-save"),v={};
+  Array.prototype.forEach.call($("list").querySelectorAll("[data-e]"),function(el){v[el.getAttribute("data-e")]=el.value});
+  var q=parseFloat(v.q),bp=parseFloat(v.bp),stop=parseFloat(v.stop),sell=parseFloat(v.sell);if(!(bp>0))return;
+  T.forEach(function(t){if(t.id===id){t.q=q>0?q:0;t.bp=bp;t.stop=stop>0?stop:0;t.sell=sell>0?sell:0;t.sd=sell>0?(v.sd||today()):""}});EDIT=null;sv();render()}});
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-del]"),function(b){b.onclick=function(){var id=b.getAttribute("data-del");T=T.filter(function(t){return t.id!==id});sv();render()}});
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-close]"),function(b){b.onclick=function(){var id=b.getAttribute("data-close"),p=parseFloat($("list").querySelector('[data-sp="'+id+'"]').value),d=$("list").querySelector('[data-sd="'+id+'"]').value;
+  if(!(p>0))return;T.forEach(function(t){if(t.id===id){t.sell=p;t.sd=d}});sv();render()}})}
+
+function lookup(){var t=$("t").value.trim().toUpperCase(),s=(D.stocks||[]).filter(function(x){return x.t===t})[0];
+ if(!t||!s){$("snap").innerHTML=t&&D.stocks.length?"<strong>Screener today:</strong> This ticker is not in the latest scan.":"";return}
+ $("snap").innerHTML="<strong>Screener today:</strong> Score "+s.score+", "+esc(s.decision)+(s.est&&s.est.p50!=null?", model chance of +50%: "+(s.est.p50*100).toFixed(1)+"%":"");
+ if(!$("sc").value)$("sc").value=s.score;if(!$("dc").value)$("dc").value=s.decision}
+$("t").oninput=lookup;
+$("add").onclick=function(){var t=$("t").value.trim().toUpperCase(),bp=num("bp");
+ if(!t||!(bp>0)){$("msg").textContent="Enter a ticker and a buy price.";return}
+ var s=(D.stocks||[]).filter(function(x){return x.t===t})[0],sl=num("sl");
+ T.push({id:String(Date.now())+Math.floor(Math.random()*1000),t:t,bd:$("bd").value||today(),bp:bp,q:num("q")||0,stop:num("sp")||0,sell:sl>0?sl:0,sd:sl>0?($("sd").value||today()):"",
+  score:num("sc"),decision:$("dc").value,est50:s&&s.est&&s.est.p50!=null?s.est.p50:null,note:$("nt").value.trim()});
+ sv();["t","bp","q","sp","sl","sc","nt"].forEach(function(i){$(i).value=""});$("dc").value="";$("snap").innerHTML="";$("msg").textContent="Trade added.";render()};
+$("exp").onclick=function(){$("io").value=JSON.stringify(T,null,1);$("iomsg").textContent=T.length+" trades ready to copy."};
+$("cp").onclick=function(){$("io").value=JSON.stringify(T,null,1);var ok=false;try{$("io").select();ok=document.execCommand("copy")}catch(e){}
+ if(!ok&&navigator.clipboard){navigator.clipboard.writeText($("io").value);ok=true}$("iomsg").textContent=ok?"Copied.":"Select the text and copy it by hand."};
+$("imp").onclick=function(){try{var a=JSON.parse($("io").value);if(!Array.isArray(a))throw 0;var have={};T.forEach(function(t){have[t.id]=1});var n=0;
+ a.forEach(function(t){if(t&&t.t&&t.bp>0){if(!t.id||have[t.id])t.id=String(Date.now())+Math.floor(Math.random()*100000);have[t.id]=1;T.push(t);n++}});sv();render();$("iomsg").textContent=n+" trades imported."}catch(e){$("iomsg").textContent="That text is not a valid export."}};
+$("cr").value=C.repo;$("ct").value=C.token;$("ca").checked=!!C.auto;
+say(C.repo&&C.token?"Sync is set up for "+C.repo+(C.auto?". Trades save automatically after every change.":". Automatic saving is off."):"Sync is not set up yet. Open Token and repo settings below.");
+$("cs").onclick=async function(){C.repo=$("cr").value.trim();C.token=$("ct").value.trim();C.auto=$("ca").checked;
+ try{localStorage.setItem(CK,JSON.stringify(C))}catch(e){}
+ if(!C.repo||!C.token){say("Enter the repo and token first.",true);return}
+ try{var r=await fetch("https://api.github.com/repos/"+C.repo,{headers:{"Authorization":"Bearer "+C.token,"Accept":"application/vnd.github+json"}});
+  if(r.ok){say("Connected to "+C.repo+".");if(T.length)await push()}else say(why(r.status),true)}
+ catch(e){say("Could not reach GitHub. Check your connection.",true)}};
+$("cn").onclick=function(){C.repo=$("cr").value.trim();C.token=$("ct").value.trim();push()};
+$("cl").onclick=function(){C.repo=$("cr").value.trim();C.token=$("ct").value.trim();pull()};
+$("bd").value=today();$("sd").value=today();
+(async function(){try{var d=await getData("data",true);if(d)D=d}catch(e){}})();
+render();
+})();
+</script>
+</body>
+</html>

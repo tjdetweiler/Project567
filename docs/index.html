@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f766e">
+<title>Short Squeeze Screener</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#5d6675;--bd:#dde1e7;--ac:#0f766e;--ac2:#fff;--g:#15803d;--y:#a16207;--r:#b91c1c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1116;--card:#171b22;--tx:#e8ebf0;--mut:#9aa3b2;--bd:#2a303a;--ac:#2dd4bf;--ac2:#06201c;--g:#4ade80;--y:#facc15;--r:#f87171;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1116;--card:#171b22;--tx:#e8ebf0;--mut:#9aa3b2;--bd:#2a303a;--ac:#2dd4bf;--ac2:#06201c;--g:#4ade80;--y:#facc15;--r:#f87171;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:12px 12px 80px;max-width:560px;margin:0 auto}
+h1{font-size:19px;margin:6px 0 2px}h2{font-size:15px;margin:14px 0 4px}.sub{color:var(--mut);font-size:12.5px;margin-bottom:10px}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:11px 12px;border-radius:10px;text-decoration:none;text-align:center;display:inline-block}
+.pri{background:var(--ac);color:var(--ac2);border-color:var(--ac);font-weight:600}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 90px;min-width:0}
+label{font-size:12px;color:var(--mut);display:block;margin-bottom:2px}
+input,select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx)}
+#sheet{overflow:hidden}
+.fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin-top:10px}
+.fgrid>div{min-width:0}.fgrid .full{grid-column:1/-1}
+.fgrid label{margin-bottom:4px}
+.fgrid input{display:block;width:100%;min-width:0;max-width:100%;height:44px}
+input[type=date],input[type=time]{min-height:44px}
+.tk{font-weight:700;font-size:17px}.badge{font-size:13px;padding:2px 9px;border-radius:99px;border:1px solid currentColor;white-space:nowrap;font-weight:600}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.g{color:var(--g)}.y{color:var(--y)}.r{color:var(--r)}.mut{color:var(--mut);font-size:12.5px}
+.sec{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd);font-size:13.5px}.sec>b{font-size:12px;text-transform:uppercase;letter-spacing:.03em;color:var(--mut);display:block}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.chip{font-size:12px;border:1px solid var(--bd);border-radius:8px;padding:2px 7px}
+.chip.g{border-color:var(--g)}.chip.r{border-color:var(--r)}
+.dsec{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd);font-size:13.5px}.dsec>summary{cursor:pointer}
+.lh{font-weight:700;margin:14px 0 4px;border-top:1px solid var(--bd);padding-top:8px}
+body.locked #app{display:none}
+.warn{font-size:12px;color:var(--mut);border-left:3px solid var(--y);padding-left:8px;margin:12px 0}
+.hide{display:none}.acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.acts>*{flex:1 1 auto;padding:9px 10px;font-size:14px}
+.sw{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:15px;color:var(--tx)}.sw input{width:24px;height:24px;flex:none}
+details p{font-size:13.5px;margin:6px 0}
+@media (min-width:900px){body{max-width:1120px}#wrap{display:grid;grid-template-columns:minmax(0,600px) minmax(0,1fr);gap:28px;align-items:start}#side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+</style>
+</head>
+<body>
+<div id="wrap"><main>
+<h1>Short Squeeze Screener</h1>
+<div class="sub">Selected stocks by default. Use the filters to see the rest.<br><span id="sched"></span></div>
+<div id="lock" class="card hide"><h2 style="margin-top:0">Enter the password</h2><div class="mut" style="margin-bottom:8px">The data on this page is encrypted. Enter the password to unlock it on this device.</div><input id="pw" type="password" autocomplete="current-password"><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="pwr" type="checkbox" checked style="width:22px;height:22px;flex:none"> Remember on this device</label><div class="acts"><button class="pri" id="pwb">Unlock</button></div><div class="mut" id="pwm" style="margin-top:6px"></div></div>
+<div id="app">
+<button class="pri" id="rf" style="width:100%">Refresh</button>
+<div class="acts"><a class="btn" href="journal.html">Trade journal</a> <a class="btn" href="momentum.html">Momentum watch</a></div>
+<div class="mut" id="st" style="margin-top:6px"></div>
+<details class="card" id="track"><summary style="font-weight:600;cursor:pointer">Screener track record</summary><div id="trackbody" class="mut" style="margin-top:8px">Loading…</div></details>
+<div class="row" style="margin:8px 0">
+<div><label>Decision</label><select id="fd"><option value="selected">Qualified entry and watchlist</option><option>Qualified entry</option><option>Watchlist</option><option>Wait</option><option>Reject</option><option>Data check failed</option><option value="all">All</option></select></div>
+<div><label>Progress</label><select id="fp"><option value="all">All</option><option>Developing</option><option>Active</option><option>Weakening</option><option>Exhaustion risk</option></select></div>
+<div><label>Momentum</label><select id="fmo"><option value="all">All</option><option value="on">Moving today</option></select></div>
+<div><label>Minimum score</label><select id="fs"><option value="0">All</option><option value="50">50 and above</option><option value="70">70 and above</option></select></div>
+</div>
+<div class="mut" id="cnt" style="margin-bottom:6px"></div>
+<div id="ban"></div>
+<details id="holdsw" class="card hide"><summary style="cursor:pointer"><strong>Holdings:</strong> <span id="hsum"></span></summary><div class="mut" id="hstat" style="margin-top:8px"></div><div class="acts"><button id="alertbtn">Turn on alerts</button><button id="loadh">Load holdings from the repo</button></div><div class="mut" style="margin-top:6px"><strong>Editing:</strong> Use a holding’s Edit button. If you change holdings.json in the private repo instead, tap Load holdings from the repo. This page keeps its own copy and saves it to the repo whenever you change something here.</div><div class="mut" id="hmsg" style="margin-top:6px"></div><div id="holds"></div></details>
+<div id="sheet" class="card hide">
+  <div class="top"><div class="tk" id="s_t"></div><button id="s_x">Cancel</button></div>
+  <div class="fgrid">
+    <div class="full"><label>Buy date</label><input id="b_d" type="date"></div>
+    <div><label>Buy price $</label><input id="b_p" type="number" step="0.001" inputmode="decimal"></div>
+    <div><label>Shares</label><input id="b_q" type="number" inputmode="numeric"></div>
+    <div><label>Take profit $</label><input id="b_g" type="number" step="0.001" inputmode="decimal"></div>
+    <div><label>Stop loss $</label><input id="b_l" type="number" step="0.001" inputmode="decimal"></div>
+    <div class="full"><label>Reminder time (your local time)</label><input id="b_tm" type="time" value="20:00"></div>
+  </div>
+  <div class="mut" id="prev" style="margin-top:8px"></div>
+  <div class="acts"><button class="pri" id="save">Confirm and add calendar event</button></div>
+</div>
+<div style="margin:8px 0"><label>Search by ticker or company name (searches all stocks, ignoring the filters)</label><input id="q" type="search" placeholder="For example IKT" autocomplete="off"></div>
+<div id="list"></div>
+<div class="acts" id="pager" style="display:none"><button id="pp">‹ Prev</button><span class="mut" id="pt" style="align-self:center;flex:none"></span><button id="pn">Next ›</button></div>
+<details class="card"><summary style="font-weight:600;cursor:pointer">Data sources and risks</summary><div class="warn"><strong>Data:</strong> Comes from TradingView, Yahoo Finance, Interactive Brokers, FINRA and SEC filings. It can be wrong, delayed or missing.<br>
+<strong>Short interest:</strong> Reported only twice a month.<br>
+<strong>Scores:</strong> Rule-based rankings that have not been back-tested. They are not predictions.<br>
+<strong>Prices:</strong> Take-profit and stop-loss prices are estimates from recent price ranges. A stop does not protect you from gaps or halts.<br>
+<strong>Risk:</strong> Penny stocks can fall fast.<br>
+<strong>Not advice:</strong> This is not financial advice, and the author is not a financial advisor.</div></details>
+</div>
+</main>
+<aside id="side"><details class="card" id="help">
+<summary style="font-weight:600;cursor:pointer">What the symbols and trends mean</summary>
+<div style="font-size:13.5px;margin-top:8px">
+<p><strong>Symbols</strong><br><strong class="g">✓:</strong> The check supports a squeeze.<br><strong class="r">✗:</strong> The data was found, but it does not support a squeeze.<br><strong class="mut">?:</strong> The data is not available. It is not a fail.<br><strong>Unreliable:</strong> The data failed a sanity check and was left out of the score.</p>
+<p><strong>Score out of 100</strong><br><strong class="g">70 or more:</strong> Strong setup.<br><strong class="y">50 to 69:</strong> Moderate setup.<br><strong class="r">Below 50:</strong> Weak setup.<br><strong>Blend:</strong> Vulnerability (40%), Catalyst (15%), Confirmation (30%) and Entry quality (15%).<br><strong>Note:</strong> Related indicators are grouped, so they are not counted twice.</p>
+<p><strong>Decision</strong> (use the filter at the top to see each group)<br><strong>Qualified entry:</strong> Vulnerable, confirmed and acceptable risk.<br><strong>Watchlist:</strong> Promising, but something is missing.<br><strong>Wait:</strong> Not confirmed yet.<br><strong>Reject:</strong> A serious problem, or too weak.<br><strong>Data check failed:</strong> The numbers did not pass sanity checks, so the stock was not rated on them.</p>
+<p><strong>Data checks</strong><br><strong>What:</strong> Yahoo’s float and short data can lag behind splits and share changes.<br><strong>Fails when:</strong> Average daily volume is larger than the float, short float is above 60%, float is larger than shares outstanding, shares short exceed the float, or there was a split in the last 120 days.<br><strong>Result:</strong> The affected values show “Unreliable”, and the reason is listed under Warnings.<br><strong>Recalculated:</strong> If Yahoo’s short float disagrees with shares short divided by the current float, the page uses the recalculated value and says so under Warnings.<br><strong>Not checked:</strong> Options, headlines and share offerings are only looked up for stocks that pass the earlier stages.</p>
+<p><strong>Progress</strong><br><strong>Developing:</strong> The setup exists, and buying is early.<br><strong>Active:</strong> Volume and price are pushing up.<br><strong>Weakening:</strong> Price lost its support.<br><strong>Exhaustion risk:</strong> Overextended, or showing signs of a reversal.</p>
+<p><strong>Sections</strong><br><strong>Open or close:</strong> Tap Squeeze setup, Entry confirmation or Catalyst and market.<br><strong>Summary when closed:</strong> Strong (70% or more of checks pass), Mixed (40–69%) or Weak (under 40%).</p>
+<p><strong>Model estimate</strong><br><strong>What:</strong> A statistical model learns from past scans which setups were followed by a +25% or +50% rise within 10 trading days.<br><strong>Status:</strong> It stays in learning mode until it has 500 labeled examples, at least 25 squeezes, and beats chance on the newest data.<br><strong>Note:</strong> Squeezes are rare, so the chances are small numbers. Treat them as a ranking aid, not a promise.</p>
+<p><strong>Track record</strong><br><strong>What:</strong> How past scans actually turned out, grouped by score.<br><strong>Good:</strong> Higher score groups show higher squeeze rates.<br><strong>Bad:</strong> All groups look alike, which means the score isn’t helping yet.</p>
+<p class="lh">Trade plan</p>
+<p><strong>Take profit:</strong> The nearer of 2 times your risk and the next resistance above.<br><strong>Stretch target:</strong> 3.5 times your risk, or the 60-day high.<br><strong>Stop loss:</strong> Below the recent swing low, at most 25% under the price.<br><strong>Reward to risk:</strong> Take-profit distance divided by stop distance.<br><strong>Sell by:</strong> Trading days equal to days to cover, between 2 and 10.<br><strong>Position size:</strong> Shares that risk 1% of $10,000 if the stop is hit. Scale it to your own account.</p>
+<p class="lh">Squeeze setup</p>
+<p><strong>Short float</strong><br><strong>What:</strong> The share of tradable shares that have been sold short.<br><strong>Good:</strong> High, above 20%.<br><strong>Bad:</strong> Low, below 10%.</p>
+<p><strong>Days to cover</strong><br><strong>What:</strong> Shares sold short divided by average daily volume.<br><strong>Good:</strong> High, above 3.<br><strong>Bad:</strong> Low, below 2.</p>
+<p><strong>Short interest</strong><br><strong>What:</strong> Whether shares sold short went Up, Down or stayed Flat since the last report.<br><strong>Good:</strong> Up.<br><strong>Bad:</strong> Down.</p>
+<p><strong>Short interest acceleration</strong><br><strong>What:</strong> Whether the growth in short interest is itself speeding up.<br><strong>Good:</strong> Yes.<br><strong>Bad:</strong> No.<br><strong>Note:</strong> Needs 3 saved reports.</p>
+<p><strong>Short interest history</strong><br><strong>What:</strong> Whether short interest is near its highest saved reading.<br><strong>Good:</strong> Near the high.<br><strong>Bad:</strong> Well below the high.<br><strong>Note:</strong> Needs 4 saved reports.</p>
+<p><strong>Borrow fee</strong><br><strong>What:</strong> The yearly cost of borrowing shares to short them, with its trend.<br><strong>Good:</strong> High (above 20%) and rising.<br><strong>Bad:</strong> Low or falling.</p>
+<p><strong>Shares available to borrow</strong><br><strong>What:</strong> The shares brokers can still lend, as a share of the float.<br><strong>Good:</strong> Low, under 1%.<br><strong>Bad:</strong> High, with plenty to borrow.</p>
+<p><strong>Hard to borrow</strong><br><strong>What:</strong> Whether the borrow fee is 20% or more.<br><strong>Good:</strong> Likely.<br><strong>Bad:</strong> No.</p>
+<p><strong>Free float</strong><br><strong>What:</strong> The shares the public can trade.<br><strong>Good:</strong> Smaller than most similar stocks in the same scan (the smallest third).<br><strong>Bad:</strong> Larger than most similar stocks.<br><strong>Note:</strong> With too few similar stocks, under 20 million shares counts as good.</p>
+<p><strong>Short sale volume</strong><br><strong>What:</strong> The share of the latest day’s trading that was short selling (from FINRA).<br><strong>Good:</strong> High, 55% or more.<br><strong>Bad:</strong> Below 50%.<br><strong>Note:</strong> About 40–50% is normal, because it includes market makers’ hedging.</p>
+<p><strong>Short sellers’ estimated loss</strong><br><strong>What:</strong> Price versus the 60-day volume-weighted average, as a rough guess of where shorts entered.<br><strong>Good:</strong> Positive, above 10%.<br><strong>Bad:</strong> Negative.</p>
+<p class="lh">Entry confirmation</p>
+<p><strong>Relative volume</strong><br><strong>What:</strong> Today’s volume compared with normal.<br><strong>Good:</strong> Above 1.5, best above 2.<br><strong>Bad:</strong> Below 1.</p>
+<p><strong>Volume versus 20-day average</strong><br><strong>What:</strong> Today’s volume compared with the last 20 days.<br><strong>Good:</strong> Above 2x.<br><strong>Bad:</strong> Below 1x.</p>
+<p><strong>Rising volume with rising price</strong><br><strong>What:</strong> Three days in a row of both.<br><strong>Good:</strong> Yes.<br><strong>Bad:</strong> No.</p>
+<p><strong>Float turnover</strong><br><strong>What:</strong> Today’s volume as a share of the float.<br><strong>Good:</strong> 20% or more.<br><strong>Bad:</strong> Below 10%.</p>
+<p><strong>Dollar volume</strong><br><strong>What:</strong> Money traded today compared with its 20-day average.<br><strong>Good:</strong> Above 1.5x.<br><strong>Bad:</strong> Below 1x.</p>
+<p><strong>Resistance breakout</strong><br><strong>What:</strong> A close above the highest price of the last 20 days.<br><strong>Good:</strong> Yes, and holding.<br><strong>Bad:</strong> No.</p>
+<p><strong>VWAP</strong><br><strong>What:</strong> The volume-weighted average price of the latest session with trading.<br><strong>Good:</strong> Price above it.<br><strong>Bad:</strong> Price below it.</p>
+<p><strong>Moving averages</strong><br><strong>What:</strong> Price versus the 20-day and 50-day averages.<br><strong>Good:</strong> Above both.<br><strong>Bad:</strong> Below the 20-day.</p>
+<p><strong>Price structure</strong><br><strong>What:</strong> Whether highs and lows are rising.<br><strong>Good:</strong> Higher highs and higher lows.<br><strong>Bad:</strong> Mixed.</p>
+<p><strong>Momentum</strong><br><strong>What:</strong> The speed of the last 5 days’ price change.<br><strong>Good:</strong> Accelerating or steady.<br><strong>Bad:</strong> Fading.</p>
+<p><strong>Buying pressure persistence</strong><br><strong>What:</strong> The up days, out of the last 5, that closed in the top half of their range.<br><strong>Good:</strong> 3 or more.<br><strong>Bad:</strong> 0 to 2.</p>
+<p><strong>Gap-up</strong><br><strong>What:</strong> Shown only after a jump of 3% or more at the open.<br><strong>Good:</strong> Holding.<br><strong>Bad:</strong> Faded.</p>
+<p><strong>Breakout retest</strong><br><strong>What:</strong> Shown only when a broken resistance level becomes support.<br><strong>Good:</strong> Holding as support.<br><strong>Bad:</strong> Not applicable.</p>
+<p><strong>Call to put volume</strong><br><strong>What:</strong> Call options traded divided by put options traded.<br><strong>Good:</strong> 2 or more.<br><strong>Bad:</strong> Below 1.<br><strong>Note:</strong> Options are only a supporting signal.</p>
+<p><strong>Call volume to open interest</strong><br><strong>What:</strong> Call options traded today compared with calls already open.<br><strong>Good:</strong> 0.5 or more.<br><strong>Bad:</strong> Below 0.2.</p>
+<p><strong>Implied volatility</strong><br><strong>What:</strong> The movement the options market expects.<br><strong>Good:</strong> Rising along with price.<br><strong>Bad:</strong> Not rising.</p>
+<p class="lh">Catalyst and market</p>
+<p><strong>Earnings</strong><br><strong>What:</strong> The days until the next earnings report.<br><strong>Good:</strong> Within 14 days.<br><strong>Bad:</strong> None soon.<br><strong>Note:</strong> Earnings can also push the price down.</p>
+<p><strong>Positive headlines (unverified)</strong><br><strong>What:</strong> Keywords such as contract or approval found in recent headlines.<br><strong>Good:</strong> Some found.<br><strong>Bad:</strong> None.<br><strong>Note:</strong> They are unverified, so read the news yourself.</p>
+<p><strong>Share offerings (90 days)</strong><br><strong>What:</strong> Filings to sell new shares in the last 90 days.<br><strong>Good:</strong> 0.<br><strong>Bad:</strong> 1 or more.<br><strong>Note:</strong> New shares add supply and can end a squeeze.</p>
+<p><strong>Cash runway</strong><br><strong>What:</strong> Cash divided by quarterly cash burn.<br><strong>Good:</strong> 4 quarters or more.<br><strong>Bad:</strong> Under 2 quarters.</p>
+<p><strong>Relative strength versus small caps</strong><br><strong>What:</strong> The 20-day return minus the small-cap index return.<br><strong>Good:</strong> Positive.<br><strong>Bad:</strong> Negative.</p>
+<p><strong>Market</strong><br><strong>What:</strong> Whether the S&amp;P 500 ETF is above its 50-day average and VIX is below 28.<br><strong>Good:</strong> Supportive.<br><strong>Bad:</strong> Weak.</p>
+<p class="lh">Not tracked</p>
+<p><strong>Left out:</strong> Borrow utilization, shares on loan, lending recalls, share lockups, dealer gamma and order-flow data.<br><strong>Why:</strong> They are not available from free sources.</p>
+</div></details></aside></div>
+
+<script>
+(function(){
+var K="sq_v1",S={h:[]},D={stocks:[]},PG=0,FD="selected",FP="all",FS=0,FMO="all",MF={},Q="",SEL={"Qualified entry":1,"Watchlist":1};
+try{var r=localStorage.getItem(K);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+var HEDIT=null,SYNC={},QT=null,HS="",ht=null,SEEN=[],LABEL={stop:"Stop loss reached",target:"Take profit reached",move15_up:"Sudden rise",move15_down:"Sudden drop",day_up:"Big move up today",day_down:"Big move down today",volume:"Volume surge",plus10:"Up 10%"};
+try{SYNC=JSON.parse(localStorage.getItem("sq_sync_v1")||"{}")}catch(e){}
+try{SEEN=JSON.parse(localStorage.getItem("sq_seen_v1")||"[]")}catch(e){}
+function synced(){return !!(SYNC.repo&&SYNC.token)}
+function sv(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}if(synced()){clearTimeout(ht);ht=setTimeout(pushHoldings,1000)}}
+
+var PWK="sq_pw";
+function savedPw(){try{return localStorage.getItem(PWK)||sessionStorage.getItem(PWK)||""}catch(e){return""}}
+async function decrypt(enc,pw){var te=new TextEncoder(),b=function(s){return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0)})};
+ var km=await crypto.subtle.importKey("raw",te.encode(pw),"PBKDF2",false,["deriveKey"]);
+ var key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b(enc.salt),iterations:enc.iter,hash:"SHA-256"},km,{name:"AES-GCM",length:256},false,["decrypt"]);
+ return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:b(enc.iv)},key,b(enc.ct))))}
+function askPw(enc){document.body.classList.add("locked");$("lock").classList.remove("hide");
+ return new Promise(function(res){$("pwb").onclick=async function(){var pw=$("pw").value;if(!pw)return;$("pwm").textContent="Checking…";
+  try{var d=await decrypt(enc,pw);try{($("pwr").checked?localStorage:sessionStorage).setItem(PWK,pw)}catch(e){}
+   document.body.classList.remove("locked");$("lock").classList.add("hide");$("pwm").textContent="";res(d)}catch(e){$("pwm").textContent="Wrong password. Try again."}};
+  $("pw").onkeydown=function(ev){if(ev.key==="Enter")$("pwb").onclick()}})}
+async function getData(name,ask){var r=await fetch(name+".enc.json?"+Date.now(),{cache:"no-store"});
+ if(r.ok){var enc=await r.json(),pw=savedPw();if(pw){try{return await decrypt(enc,pw)}catch(e){}}return ask?await askPw(enc):null}
+ r=await fetch(name+".json?"+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}
+
+function ghApi(path){return fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/"+path,{headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}})}
+async function ghPut(path,obj,msg){var u="https://api.github.com/repos/"+SYNC.repo+"/contents/"+path,H={"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github+json","Content-Type":"application/json"};
+ for(var tries=0;tries<3;tries++){
+  var g=await fetch(u+"?t="+Date.now(),{headers:H,cache:"no-store"}),sha=null;     // always ask GitHub for the current version stamp, never a cached one
+  if(g.ok)sha=(await g.json()).sha;else if(g.status!==404)throw g.status;
+  var b={message:msg,content:btoa(unescape(encodeURIComponent(JSON.stringify(obj,null,1))))};if(sha)b.sha=sha;
+  var p=await fetch(u,{method:"PUT",headers:H,body:JSON.stringify(b)});
+  if(p.ok)return;
+  if((p.status===409||p.status===422)&&tries<2){await new Promise(function(r){setTimeout(r,700*(tries+1))});continue}   // stale stamp or two saves at once: look again and retry
+  var why="";try{why=String((await p.json()).message||"").split("\n")[0]}catch(e){}
+  throw p.status+(why?" - "+why:"")}}
+function openHolds(){return S.h.filter(function(x){return !x.sold}).map(function(x){return{t:x.t,bp:x.bp,q:x.q,tp:x.tp,sp:x.sp,bd:x.bd,n:x.n,t2:x.t2,sell:x.sell,rem:x.rem,mid:x.mid,tm:x.tm}})}
+var pushing=false,pushAgain=false;
+async function pushHoldings(){if(!synced())return;if(pushing){pushAgain=true;return}pushing=true;
+ try{do{pushAgain=false;var h=openHolds(),sig=JSON.stringify(h);
+  try{await ghPut("holdings.json",{updated:new Date().toISOString(),holdings:h},"Update holdings");try{localStorage.setItem("sq_hsig",sig)}catch(e){}HS="Holdings saved for monitoring ("+h.length+")."}
+  catch(e){HS="Could not save holdings to the private repo (error "+e+").";break}}while(pushAgain)}finally{pushing=false}
+ renderStat()}
+function hs(t){HS=t;renderStat()}
+function renderStat(){var el=$("hstat");if(!el)return;
+ if(!synced()){el.innerHTML="<strong>Live prices and alerts:</strong> Off. Open the Trade journal and set up Private repo sync first.";return}
+ var np=("Notification" in window)?Notification.permission:"unsupported";
+ el.innerHTML="<strong>Prices:</strong> "+(QT&&QT.asof?"Updated "+esc(fmtDT(new Date(QT.asof)))+(QT.market_open?" (market open)":" (market closed)"):"Waiting for the first monitor run")+
+  "<br><strong>Monitoring:</strong> About every 15 minutes while the US market is open<br><strong>Alerts:</strong> "+(np==="granted"?"On":np==="denied"?"Blocked in the browser settings":np==="unsupported"?"Not supported in this browser":"Off. Tap Turn on alerts.")+(HS?"<br>"+esc(HS):"");
+ $("alertbtn").textContent=np==="granted"?"Send a test alert":"Turn on alerts"}
+async function loadQuotes(){if(!synced()){renderStat();return}
+ try{var r=await ghApi("quotes.json");if(r.ok){QT=await r.json();notifyNew();rh()}else if(r.status!==404)HS="Could not read prices (error "+r.status+")."}catch(e){}
+ renderStat()}
+function showNote(a){if(!("serviceWorker" in navigator))return;navigator.serviceWorker.getRegistration().then(function(reg){if(reg)reg.showNotification(a.t+": "+(LABEL[a.kind]||"Alert"),{body:a.msg,tag:a.id})})}
+function notifyNew(){if(!QT||!QT.alerts)return;var mine={};S.h.forEach(function(h){if(!h.sold)mine[h.t]=1});
+ QT.alerts.forEach(function(a){if(!mine[a.t]||SEEN.indexOf(a.id)>=0)return;SEEN.push(a.id);
+  if(Date.now()-new Date(a.time).getTime()<45*60000&&"Notification" in window&&Notification.permission==="granted")showNote(a)});
+ SEEN=SEEN.slice(-200);try{localStorage.setItem("sq_seen_v1",JSON.stringify(SEEN))}catch(e){}}
+function u8(b){var p="=".repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(r,function(c){return c.charCodeAt(0)})}
+async function savePush(sub){var j=sub.toJSON(),cur={subs:[]};try{var r=await ghApi("push.json");if(r.ok)cur=await r.json()}catch(e){}
+ cur.subs=(cur.subs||[]).filter(function(s){return s.endpoint!==j.endpoint});cur.subs.push({endpoint:j.endpoint,keys:j.keys});await ghPut("push.json",cur,"Save browser for alerts")}
+async function enableAlerts(){
+ if(!("Notification" in window)||!("serviceWorker" in navigator)){hs("This browser does not support notifications.");return}
+ var perm=Notification.permission==="granted"?"granted":await Notification.requestPermission();
+ if(perm!=="granted"){hs("Notifications are blocked. Allow them for this site in the browser settings.");return}
+ var reg=await navigator.serviceWorker.register("sw.js");await navigator.serviceWorker.ready;var msg="Notifications are on while this page is open.";
+ try{var cfg=await(await fetch("config.json?"+Date.now())).json();
+  if(cfg.vapid_public&&reg.pushManager&&synced()){var sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(cfg.vapid_public)});await savePush(sub);msg="Notifications are on, including when this page is closed."}
+  else if(!cfg.vapid_public)msg+=" To get alerts when the page is closed, finish the push setup (push-setup.html)."}catch(e){msg+=" Push setup did not work: "+e}
+ hs(msg);showNote({t:"Test",kind:"",msg:"Alerts are working.",id:"test"+Date.now()})}
+function initAlerts(){$("alertbtn").onclick=enableAlerts;$("loadh").onclick=pullHoldings;
+ if("serviceWorker" in navigator&&"Notification" in window&&Notification.permission==="granted")navigator.serviceWorker.register("sw.js").catch(function(){});
+ renderStat();setInterval(loadQuotes,300000);document.addEventListener("visibilitychange",function(){if(!document.hidden)loadQuotes()});
+ if(synced()&&S.h.length){var sig=JSON.stringify(openHolds());var old="";try{old=localStorage.getItem("sq_hsig")||""}catch(e){}if(sig!==old)ht=setTimeout(pushHoldings,1500)}}
+var TZ=null,FB=false;
+try{TZ=Intl.DateTimeFormat().resolvedOptions().timeZone||null}catch(e){}
+if(!TZ){TZ="Asia/Kolkata";FB=true}
+function fmtDT(d){try{var o={timeZone:TZ,day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"};if(!FB)o.timeZoneName="short";return new Intl.DateTimeFormat(undefined,o).format(d)+(FB?" IST":"")}catch(e){return d.toUTCString()}}
+function fmtT(d){try{return new Intl.DateTimeFormat(undefined,{timeZone:TZ,hour:"numeric",minute:"2-digit"}).format(d)}catch(e){return ""}}
+function utcDate(s){var m=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(s||"");return m?new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5])):null}
+function sched(){var n=new Date(),y=n.getUTCFullYear(),m=n.getUTCMonth(),d=n.getUTCDate(),zn=FB?"Indian Standard Time":TZ.replace(/_/g," ");
+ $("sched").innerHTML="<strong>Scans run:</strong> Weekdays, about "+fmtT(new Date(Date.UTC(y,m,d,11,30)))+" (before the US open) and "+fmtT(new Date(Date.UTC(y,m,d,21,30)))+" (after the US close)<br><strong>Time zone:</strong> "+esc(zn)}
+function $(i){return document.getElementById(i)}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function pad(n){return(n<10?"0":"")+n}
+function iso(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+function pd(s){var a=s.split("-");return new Date(+a[0],+a[1]-1,+a[2])}
+function addTD(d,n){var x=new Date(d),k=n;while(k>0){x.setDate(x.getDate()+1);var w=x.getDay();if(w!==0&&w!==6)k--}return x}
+function px(p){return"$"+(p<1?(+p).toFixed(3):(+p).toFixed(2))}
+function sg(x){return(x>=0?"+":"-")+Math.abs(x).toFixed(0)+"%"}
+function cls(s){return s>=70?"g":s>=50?"y":"r"}
+function chip(l){return'<span class="chip '+(l[2]===1?"g":l[2]===0?"r":"mut")+'">'+(l[2]===1?"✓ ":l[2]===0?"✗ ":"? ")+esc(l[0])+": "+esc(l[1])+"</span>"}
+function held(t){return S.h.some(function(h){return h.t===t&&!h.sold})}
+
+function summ(lines){var g=0,n=0,u=0;lines.forEach(function(l){if(l[2]===1)g++;else if(l[2]===0)n++;else u++});var k=g+n,t=k?g/k:0;
+ var w=k===0?"No data":t>=.7?"Strong":t>=.4?"Mixed":"Weak";
+ return'<span class="'+(k===0?"mut":t>=.7?"g":t>=.4?"y":"r")+'">'+w+'</span> <span class="mut">· '+g+" of "+lines.length+" pass"+(u?" · "+u+" unknown":"")+"</span>"}
+function sect(title,lines){return'<details class="dsec"><summary><strong>'+title+":</strong> "+summ(lines)+'</summary><div class="chips">'+lines.map(chip).join("")+"</div></details>"}
+function estHtml(r){var m=D.model,e=r.est;
+ if(!e)return"Not available yet. It needs logged scans and their outcomes first.";
+ var st=m&&m.ready?"<strong class=\"g\">Ready:</strong> Checked on recent data":"<strong class=\"y\">Learning mode:</strong> Not reliable yet ("+(m?m.n:0)+" of 500 labeled examples)";
+ return(e.p25!=null?"<strong>Chance of +25% within 10 trading days:</strong> "+(e.p25*100).toFixed(1)+"%<br>":"")+(e.p50!=null?"<strong>Chance of +50% within 10 trading days:</strong> "+(e.p50*100).toFixed(1)+"%<br>":"")+"<strong>Status:</strong> "+st}
+function pct(x){return x==null?"?":(x*100).toFixed(1)+"%"}
+function trackHtml(p){if(!p||!p.labeled)return"<strong>Status:</strong> No outcomes yet. Each scan is logged, and its results are filled in 10 trading days later.";
+ var h="<strong>Labeled examples:</strong> "+p.labeled+"<br><strong>All stocks:</strong> +25% squeeze rate "+pct(p.all.sq25)+", +50% squeeze rate "+pct(p.all.sq50)+", average 5-day return "+pct(p.all.ret5)+"<br><strong>By score:</strong>";
+ Object.keys(p.by_score||{}).forEach(function(k){var b=p.by_score[k];if(b.n)h+="<br>"+esc(k)+": "+b.n+" stocks, +25%: "+pct(b.sq25)+", +50%: "+pct(b.sq50)+", 5-day return: "+pct(b.ret5)});
+ var v=p.model&&p.model.val&&p.model.val.sq25;
+ return h+(v?"<br><strong>Model check (newest 20% of data):</strong> AUC "+v.auc+" (0.5 is chance), top 10% hit rate "+pct(v.top10)+" versus "+pct(v.base)+" overall":"")+"<br><strong>Updated:</strong> "+esc(p.asof)}
+function brs(a){return a.map(esc).join("<br>")}
+function momHtml(t){var m=MF[t];if(!m)return"";var c=m.stage==="Extended"?"r":m.stage==="Early"?"g":"y";
+ return'<div class="sec"><b>Momentum today:</b><strong class="'+c+'">'+esc(m.stage)+'</strong>, '+(m.chg>=0?"+":"")+m.chg+'% on '+m.rvol+'x volume<br><strong>Since first flagged:</strong> '+(m.since>0?"+":"")+m.since+'% (<a href="momentum.html">Momentum watch</a>)</div>'}
+async function loadMomentum(){if(!synced())return;try{var r=await ghApi("momentum.json?t="+Date.now());if(r.ok){var j=await r.json();MF=j.flags||{};render()}}catch(e){}}
+function card(r){
+ var p=r.plan,sell=addTD(new Date(),p.hold_days),sc=r.scores,pc=r.progress==="Active"?"g":r.progress==="Developing"?"y":"r",
+ dc=r.decision==="Qualified entry"?"g":r.decision==="Watchlist"?"y":"r",
+ wl=r.decision==="Watchlist"?"What is missing for a qualified entry:":"Why it was not selected:";
+ return'<div class="card"><div class="top"><span class="tk">'+esc(r.t)+' <span class="mut">'+px(r.price)+'</span></span><span class="badge '+cls(r.score)+'">'+r.score+' / 100</span></div>'+
+ '<div class="mut">'+esc(r.name)+'</div>'+
+ '<div style="margin-top:4px"><strong>Decision:</strong> <strong class="'+dc+'">'+esc(r.decision)+'</strong><br><strong>Progress:</strong> <strong class="'+pc+'">'+esc(r.progress)+'</strong></div>'+
+ (r.warnings&&r.warnings.length?'<div class="r" style="margin-top:6px;font-size:13px"><strong>Warnings:</strong><br>'+brs(r.warnings)+"</div>":"")+
+ (r.why&&r.why.length&&r.decision!=="Qualified entry"?'<details class="dsec"><summary><strong>'+wl.replace(/:$/,"")+'</strong></summary>'+brs(r.why)+"</details>":"")+
+ momHtml(r.t)+
+ '<div class="sec"><b>Trade plan:</b><strong>Entry:</strong> '+px(p.entry)+'<br><strong>Take profit:</strong> <span class="g">'+px(p.t1)+' ('+sg(p.t1_pct)+')</span><br><strong>Stop loss:</strong> <span class="r">'+px(p.stop)+' ('+sg(p.stop_pct)+')</span><br><strong>Sell by:</strong> '+sell.toDateString().slice(0,10)+' ('+p.hold_days+' trading days, from days to cover)'+
+ '<details class="dsec"><summary>More trade plan</summary><strong>Stretch target:</strong> '+px(p.t2)+' ('+sg(p.t2_pct)+')<br><strong>Reward to risk:</strong> '+p.rr.toFixed(1)+' to 1'+(p.size_per_10k?'<br><strong>Position size:</strong> About '+p.size_per_10k+' shares per $10,000 of capital at 1% risk':"")+'</details></div>'+
+ sect("Squeeze setup",r.setup)+sect("Entry confirmation",r.confirm)+sect("Catalyst and market",r.context)+
+ '<details class="dsec"><summary><strong>Model estimate</strong></summary>'+estHtml(r)+'</details>'+
+ '<details class="dsec"><summary><strong>Score breakdown</strong></summary><div class="chips"><span class="chip">Vulnerability: '+sc.vulnerability+'</span><span class="chip">Catalyst: '+sc.catalyst+'</span><span class="chip">Confirmation: '+sc.confirmation+'</span><span class="chip">Entry quality: '+sc.entry+'</span></div></details>'+
+ '<label class="sw"><input type="checkbox" data-t="'+esc(r.t)+'"'+(held(r.t)?" checked":"")+'> I bought this</label></div>'}
+
+function render(){
+ var qq=Q.trim().toLowerCase();
+ var all=(D.stocks||[]).filter(function(r){if(qq)return r.t.toLowerCase().indexOf(qq)>-1||String(r.name||"").toLowerCase().indexOf(qq)>-1;var dOk=FD==="all"||(FD==="selected"?SEL[r.decision]:r.decision===FD);return dOk&&(FP==="all"||r.progress===FP)&&r.score>=FS&&(FMO==="all"||MF[r.t])});
+ var pages=Math.max(1,Math.ceil(all.length/10));if(PG>=pages)PG=pages-1;if(PG<0)PG=0;
+ $("cnt").textContent=qq?all.length+" found for “"+Q.trim()+"” (filters ignored)":all.length+" shown of "+(D.stocks||[]).length;
+ $("pager").style.display=pages>1?"flex":"none";$("pt").textContent="Page "+(PG+1)+" of "+pages;$("pp").disabled=PG===0;$("pn").disabled=PG>=pages-1;
+ $("list").innerHTML=all.length?all.slice(PG*10,PG*10+10).map(card).join(""):qq?'<div class="card mut">No stock found. It may not have passed the first filters in the last scan: price from $0.10 to $10, short float of 15% or more, and enough daily volume.</div>':'<div class="card mut">No stock matches these filters. On many days no stock qualifies, because the rules are strict. Try the Wait or Reject filters to see why stocks were left out.</div>';
+ Array.prototype.forEach.call($("list").querySelectorAll("[data-t]"),function(b){b.onchange=function(){var t=b.getAttribute("data-t");
+  if(b.checked)openSheet(t);else{S.h=S.h.filter(function(h){return h.t!==t||h.sold});sv();rh();render()}}})}
+
+var cur=null;
+function openSheet(t){cur=(D.stocks||[]).filter(function(x){return x.t===t})[0];if(!cur)return;
+ $("s_t").textContent=t;$("b_d").value=iso(new Date());$("b_p").value=cur.plan.entry;$("b_g").value=cur.plan.t1;$("b_l").value=cur.plan.stop;$("sheet").classList.remove("hide");pv();$("sheet").scrollIntoView()}
+$("s_x").onclick=function(){$("sheet").classList.add("hide");render()};
+function plan(){var bd=$("b_d").value;if(!bd||!cur)return null;var n=cur.plan.hold_days,b=pd(bd);return{n:n,sell:addTD(b,n),rem:addTD(b,n-1),mid:addTD(b,Math.ceil(n/2))}}
+function pv(){var p=plan();if(!p){$("prev").innerHTML="";return}$("prev").innerHTML="<strong>Plan:</strong> Be out within "+p.n+" trading days (based on days to cover)<br><strong>Exit reminder:</strong> "+p.rem.toDateString()+"<br><strong>Sell by:</strong> "+p.sell.toDateString()}
+["b_d","b_p","b_g","b_l"].forEach(function(i){$(i).oninput=pv});
+
+function calLink(title,date,tm,det){var hh=(tm||"20:00").split(":"),st=iso(date).replace(/-/g,"")+"T"+hh[0]+hh[1]+"00",
+ e=new Date(date.getFullYear(),date.getMonth(),date.getDate(),+hh[0],+hh[1]+30),en=iso(e).replace(/-/g,"")+"T"+pad(e.getHours())+pad(e.getMinutes())+"00";
+ return"https://calendar.google.com/calendar/render?action=TEMPLATE&text="+encodeURIComponent(title)+"&dates="+st+"/"+en+"&details="+encodeURIComponent(det)}
+function exitLink(h){return calLink("SELL "+h.t+" (exit plan)",pd(h.rem),h.tm,"Exit "+h.t+" by "+h.sell+" (planned hold "+h.n+" trading days, from days to cover). Bought "+h.q+" @ "+px(h.bp)+" on "+h.bd+". Take profit "+px(h.tp)+", stretch "+px(h.t2)+", stop "+px(h.sp)+". If the stock shows Exhaustion risk, consider selling earlier.")}
+function midLink(h){return calLink("CHECK "+h.t+" (mid-trade)",pd(h.mid),h.tm,"Halfway check on "+h.t+". If up 10% or more, consider moving your stop to breakeven. If volume has faded or price is stuck under resistance, consider selling. Stop "+px(h.sp)+", take profit "+px(h.tp)+".")}
+
+$("save").onclick=function(){var p=plan(),bp=+$("b_p").value,tp=+$("b_g").value,sp=+$("b_l").value;
+ if(!p||!cur){$("prev").textContent="Enter the buy date.";return}if(!bp||!tp||!sp){$("prev").textContent="Enter the buy price, take profit and stop loss.";return}
+ var h={t:cur.t,bd:$("b_d").value,bp:bp,q:+$("b_q").value||0,n:p.n,tp:tp,t2:cur.plan.t2,sp:sp,sell:iso(p.sell),rem:iso(p.rem),mid:iso(p.mid),tm:$("b_tm").value||"20:00",sold:0};
+ S.h=S.h.filter(function(x){return x.t!==h.t||x.sold});S.h.push(h);sv();$("sheet").classList.add("hide");rh();render();window.open(exitLink(h),"_blank")};
+
+function hform(h,i){return'<div class="stack" style="margin-top:8px"><div><label>Shares</label><input type="number" inputmode="numeric" data-h="q" value="'+(h.q||"")+'"></div><div><label>Buy price $</label><input type="number" step="0.001" inputmode="decimal" data-h="bp" value="'+h.bp+'"></div><div><label>Take profit $</label><input type="number" step="0.001" inputmode="decimal" data-h="tp" value="'+h.tp+'"></div><div><label>Stop loss $</label><input type="number" step="0.001" inputmode="decimal" data-h="sp" value="'+h.sp+'"></div></div><div class="acts"><button class="pri" data-hsave="'+i+'">Save changes</button><button data-hcancel="1">Cancel</button></div>'}
+async function pullHoldings(){if(!synced()){$("hmsg").textContent="Set up Private repo sync on the Trade journal page first.";return}
+ $("hmsg").textContent="Loading holdings from the private repo…";
+ try{var r=await ghApi("holdings.json");if(!r.ok){$("hmsg").textContent=r.status===404?"No holdings.json in the repo yet.":"Could not read holdings.json (error "+r.status+").";return}
+  var j=await r.json(),a=j.holdings||[],up=0,add=0;
+  a.forEach(function(x){if(!x||!x.t||!(x.bp>0))return;var cur=S.h.filter(function(h){return h.t===x.t&&!h.sold})[0];
+   if(cur){Object.keys(x).forEach(function(k){if(x[k]!=null)cur[k]=x[k]});up++}
+   else{var bd=x.bd||iso(new Date()),n=x.n||5,b=pd(bd);S.h.push({t:x.t,bd:bd,bp:x.bp,q:x.q||0,n:n,tp:x.tp,t2:x.t2||x.tp,sp:x.sp,sell:x.sell||iso(addTD(b,n)),rem:x.rem||iso(addTD(b,n-1)),mid:x.mid||iso(addTD(b,Math.ceil(n/2))),tm:x.tm||"20:00",sold:0});add++}});
+  try{localStorage.setItem(K,JSON.stringify(S));localStorage.setItem("sq_hsig",JSON.stringify(openHolds()))}catch(e){}
+  HEDIT=null;rh();render();$("hmsg").textContent="Loaded from the private repo: "+up+" updated, "+add+" added (repo values win)."}
+ catch(e){$("hmsg").textContent="Could not read holdings.json from the repo."}}
+function qprice(h){var q=QT&&QT.quotes&&QT.quotes[h.t];if(q&&q.price)return{p:q.price,src:"live monitor",t:new Date(QT.asof)};
+ var s=(D.stocks||[]).filter(function(x){return x.t===h.t})[0];return s?{p:s.price,src:"latest scan",t:utcDate(D.asof)}:null}
+function alertsFor(t){return((QT&&QT.alerts)||[]).filter(function(a){return a.t===t&&Date.now()-new Date(a.time).getTime()<6*3600000}).slice(-3).reverse()}
+function pl(h){var r=qprice(h);if(!r)return"<strong>Price:</strong> Not available yet. It appears after the next monitor run while the US market is open.";
+ var c=r.p,v=(c-h.bp)/h.bp*100,m="";
+ if(c>=h.tp)m="Take profit reached, consider selling";else if(c<=h.sp)m="Stop reached, consider selling";else if(v>=10)m="Consider moving the stop to breakeven";
+ var al=alertsFor(h.t).map(function(a){return esc(fmtDT(new Date(a.time)))+": "+esc(a.msg)}).join("<br>");
+ return"<strong>Price:</strong> "+px(c)+' <span class="mut">('+r.src+(r.t?", "+esc(fmtDT(r.t)):"")+")</span><br><strong>Profit or loss:</strong> "+'<span class="'+(v>=0?"g":"r")+'">'+(v>=0?"+":"")+v.toFixed(1)+"%"+(h.q?" ($"+((c-h.bp)*h.q).toFixed(2)+")":"")+"</span>"+(m?"<br><strong>Note:</strong> "+m:"")+(al?"<br><strong>Recent alerts:</strong><br>"+al:"")}
+function bn(){var t=iso(new Date()),m=S.h.filter(function(h){return !h.sold&&t>=h.rem});$("ban").innerHTML=m.length?'<div class="card" style="border-color:var(--r)"><strong class="r">Sell reminder due:</strong><br>'+m.map(function(h){return esc(h.t)+": sell by "+esc(h.sell)}).join("<br>")+"</div>":""}
+function rh(){var o="";$("holdsw").classList.toggle("hide",!S.h.length);
+ S.h.forEach(function(h,i){var due=!h.sold&&iso(new Date())>=h.rem;
+  o+='<div class="card"><div class="top"><span class="tk">'+esc(h.t)+'</span><span class="badge '+(h.sold?"g":due?"r":"y")+'">'+(h.sold?"Sold":due?"Sell now":"Holding")+'</span></div>'+
+  '<div style="margin-top:4px"><strong>Bought:</strong> '+h.q+' shares at '+px(h.bp)+' on '+esc(h.bd)+'<br><strong>Take profit:</strong> '+px(h.tp)+'<br><strong>Stop loss:</strong> '+px(h.sp)+'<br><strong>Exit reminder:</strong> '+esc(h.rem)+'<br><strong>Sell by:</strong> '+esc(h.sell)+'</div>'+
+  '<div class="mut" style="margin-top:8px">'+pl(h)+'</div>'+
+  (HEDIT===i?hform(h,i):'')+'<div class="acts"><a class="btn pri" target="_blank" rel="noopener" href="'+exitLink(h)+'">Exit event</a><a class="btn" target="_blank" rel="noopener" href="'+midLink(h)+'">Mid-trade check</a>'+(h.sold?'':'<button data-s="'+i+'">Mark sold</button>')+'<button data-he="'+i+'">Edit</button><button data-d="'+i+'">Delete</button></div></div>'});
+ $("holds").innerHTML=o;
+ Array.prototype.forEach.call($("holds").querySelectorAll("[data-s]"),function(b){b.onclick=function(){S.h[+b.getAttribute("data-s")].sold=1;sv();rh();render()}});
+ Array.prototype.forEach.call($("holds").querySelectorAll("[data-d]"),function(b){b.onclick=function(){S.h.splice(+b.getAttribute("data-d"),1);sv();rh();render()}});
+ Array.prototype.forEach.call($("holds").querySelectorAll("[data-he]"),function(b){b.onclick=function(){HEDIT=+b.getAttribute("data-he");rh()}});
+ Array.prototype.forEach.call($("holds").querySelectorAll("[data-hcancel]"),function(b){b.onclick=function(){HEDIT=null;rh()}});
+ Array.prototype.forEach.call($("holds").querySelectorAll("[data-hsave]"),function(b){b.onclick=function(){var h=S.h[+b.getAttribute("data-hsave")],v={};
+  Array.prototype.forEach.call($("holds").querySelectorAll("[data-h]"),function(el){v[el.getAttribute("data-h")]=parseFloat(el.value)});
+  if(h&&v.bp>0){h.bp=v.bp;h.q=v.q>0?v.q:0;h.tp=v.tp>0?v.tp:h.tp;h.sp=v.sp>0?v.sp:h.sp}HEDIT=null;sv();rh();render()}});
+ var op=S.h.filter(function(h){return !h.sold}),due=op.filter(function(h){return iso(new Date())>=h.rem}).length,cost=0,val=0;
+ op.forEach(function(h){var r=qprice(h);if(r&&h.q){cost+=h.bp*h.q;val+=r.p*h.q}});
+ $("hsum").innerHTML=op.length+" open"+(cost?" · "+(val>=cost?"+":"")+((val/cost-1)*100).toFixed(1)+"% overall":"")+(due?' · <span class="r">'+due+" due to sell</span>":"");
+ bn()}
+
+async function loadTrack(){try{var p=await getData("performance",false);$("trackbody").innerHTML=trackHtml(p||null)}catch(e){$("trackbody").innerHTML=trackHtml(null)}}
+async function load(){$("st").textContent="Loading…";
+ try{var d0=await getData("data",true);if(!d0)throw 0;D=d0;PG=0;
+  var c=D.counts||{},m=D.market;
+  var t=utcDate(D.asof),sel=(c["Qualified entry"]||0)+(c.Watchlist||0);
+  $("st").innerHTML=(D.asof?"<strong>Last scan:</strong> "+(t?esc(fmtDT(t)):esc(D.asof))+" ("+esc(D.session||"")+")":"")+(m?"<br><strong>Market:</strong> "+(m.ok?"Supportive":"Weak")+" (VIX "+Math.round(m.vix)+")":"")+(c.Reject!=null?"<br><strong>Selected:</strong> "+sel+"<br><strong>Wait:</strong> "+(c.Wait||0)+"<br><strong>Reject:</strong> "+(c.Reject||0)+"<br><strong>Data check failed:</strong> "+(c["Data check failed"]||0):"");
+  render();rh();loadTrack();loadQuotes();loadMomentum()}
+ catch(e){$("st").textContent="Couldn’t load the latest scan."}}
+$("q").oninput=function(){Q=$("q").value;PG=0;render()};
+$("fd").onchange=function(){FD=$("fd").value;PG=0;render()};$("fp").onchange=function(){FP=$("fp").value;PG=0;render()};$("fs").onchange=function(){FS=+$("fs").value;PG=0;render()};$("fmo").onchange=function(){FMO=$("fmo").value;PG=0;render()};
+$("pp").onclick=function(){PG--;render();$("cnt").scrollIntoView()};$("pn").onclick=function(){PG++;render();$("cnt").scrollIntoView()};
+$("rf").onclick=load;
+if(window.matchMedia&&window.matchMedia("(min-width:900px)").matches)$("help").open=true;
+sched();rh();load();initAlerts();
+})();
+</script>
+</body>
+</html>

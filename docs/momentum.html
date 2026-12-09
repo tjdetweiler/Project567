@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f766e">
+<title>Momentum Watch</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#5d6675;--bd:#dde1e7;--ac:#0f766e;--ac2:#fff;--g:#15803d;--y:#a16207;--r:#b91c1c;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--tx:#e8ebf0;--mut:#9aa3b2;--bd:#2a303a;--ac:#2dd4bf;--ac2:#06201c;--g:#4ade80;--y:#facc15;--r:#f87171;color-scheme:dark}}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:12px 12px 80px;max-width:560px;margin:0 auto}
+h1{font-size:19px;margin:6px 0 2px}h2{font-size:15px;margin:14px 0 4px}.sub{color:var(--mut);font-size:12.5px;margin-bottom:10px}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:10px 12px;border-radius:10px;text-decoration:none;text-align:center;display:inline-block}
+.pri{background:var(--ac);color:var(--ac2);border-color:var(--ac);font-weight:600}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 90px}
+select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}.tk{font-weight:700;font-size:17px}
+.badge{font-size:13px;padding:2px 9px;border-radius:99px;border:1px solid currentColor;white-space:nowrap;font-weight:600}
+.g{color:var(--g)}.y{color:var(--y)}.r{color:var(--r)}.mut{color:var(--mut);font-size:12.5px}
+.ln{margin-top:6px;font-size:14px}.dsec{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd);font-size:13.5px}.dsec>summary{cursor:pointer}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px 6px;border-top:1px solid var(--bd);text-align:left}th{color:var(--mut);font-weight:600}
+</style>
+</head>
+<body>
+<h1>Momentum Watch</h1>
+<div class="sub" id="st">Loading…</div>
+<div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
+<div class="card"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Running</option><option>Extended</option></select></div>
+<div><div class="mut">Squeeze screener</div><select id="fq"><option value="all">All</option><option value="on">On the squeeze list</option></select></div>
+<div><div class="mut">Minimum score</div><select id="fm"><option value="0">Any</option><option value="40">40</option><option value="55">55</option><option value="70">70</option></select></div></div></div>
+<div id="list"></div>
+<details class="card"><summary><b>What the labels mean</b></summary>
+<div class="ln"><b>Early:</b> Up 5% to 40% on at least 3x normal volume. The move may be starting. These are what the statistics below test.</div>
+<div class="ln"><b>Building:</b> Volume is 5x or more but the price has barely moved. The earliest sign, and the least certain.</div>
+<div class="ln"><b>Running:</b> Up 40% to 150%. Already moving; entering now means paying up.</div>
+<div class="ln"><b>Extended:</b> Up more than 150%. Late. Highest risk of a sharp fall, so the score is capped at 50.</div>
+<div class="ln"><b>Relative volume:</b> Today's volume divided by the usual volume. Higher is stronger.</div>
+<div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
+<div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
+<div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
+</details>
+<details class="card"><summary><b>Track record</b></summary><div class="mut" id="tr" style="margin-top:8px">Loading…</div><div id="trt"></div></details>
+<details class="card"><summary style="font-weight:600">Notes and risks</summary><div class="mut" style="margin-top:6px">This is a watch list, not advice. Many of these stocks fall as fast as they rise, and the spreads can be wide.</div></details>
+<script>
+var $=function(i){return document.getElementById(i)},SYNC={},D=null;
+try{SYNC=JSON.parse(localStorage.getItem("sq_sync_v1")||"{}")}catch(e){}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})}catch(e){}
+ try{return new Date(iso).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})+" IST"}catch(e){return iso}}
+function num(n){return n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(0)+"K":String(n)}
+var SC={Early:"g",Building:"y",Running:"y",Extended:"r"},SN={pre:"Pre-market",regular:"Market open",post:"After-hours",closed:"Closed"};
+function render(){
+ if(!D){return}
+ $("st").innerHTML="<b>Updated:</b> "+tm(D.asof)+"<br><b>Session:</b> "+(SN[D.session]||D.session)+"<br><b>Stocks flagged:</b> "+D.count;
+ var fs=$("fs").value,fm=+$("fm").value,rows=D.rows.filter(function(r){return(fs==="all"||r.stage===fs)&&r.score>=fm&&($("fq").value==="all"||r.sq)});
+ $("list").innerHTML=rows.length?rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
+  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span></div>'+
+  '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span></div>'+
+  '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
+  '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
+  '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
+  (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
+  '<details class="dsec"><summary>More details</summary><div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+'</div>'+
+  '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
+  '<div class="ln"><b>Money traded:</b> $'+num(r.dollar)+'</div>'+
+  '<div class="ln"><b>First flagged:</b> '+tm(r.first)+' at $'+r.first_p+' as '+esc(r.first_stage)+'</div></details></div>'}).join(""):'<div class="card mut">Nothing matches the filters right now.</div>';
+ var s=D.stats||{n:0,pending:0};
+ $("tr").innerHTML=s.n?("<b>Checked flags:</b> "+s.n+"<br><b>Waiting for results:</b> "+s.pending+"<br><b>Continued:</b> traded 20% above the flag price, same day or next day<br><b>Faded:</b> next day close 10% or more below the flag price"):"No results yet. Results appear one day after a stock is flagged, and the numbers only mean something after a few hundred flags.";
+ var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
+ $("trt").innerHTML=s.n?t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+async function load(){
+ if(!SYNC.repo||!SYNC.token){$("st").innerHTML="<b>Not connected:</b> Open the Trade journal, save your repo and token under Private repo sync, then come back here.";return}
+ $("st").textContent="Loading…";
+ try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/momentum.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});
+  if(r.ok){D=await r.json();render()}else if(r.status===404)$("st").innerHTML="<b>No data yet:</b> The momentum workflow has not run. Start it from the Actions tab (momentum-watch), during US pre-market, market or after-hours.";
+  else $("st").innerHTML="<b>Could not load:</b> error "+r.status+". Check the token has Contents read access to the private repo."}catch(e){$("st").textContent="Could not load. Check your connection."}}
+$("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
+</script>
+</body>
+</html>
