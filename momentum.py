@@ -160,7 +160,8 @@ def roll_day(state, today):
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     for t, s in (state.get("seen") or {}).items():
         log.append({"t": t, "day": state["day"], "ts": s["ts"], "p": s["p"], "chg": s["chg"], "rvol": s["rvol"], "turn": s.get("turn"),
-                    "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess")})
+                    "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess"),
+                    "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias")})
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
 
@@ -196,8 +197,113 @@ def summarize(log):
                         "med0": round(rets[len(rets) // 2], 1) if rets else None})
         return sorted(res, key=lambda x: str(x["k"]))
     rb = lambda e: "3-10x" if e["rvol"] < 10 else "10-30x" if e["rvol"] < 30 else "30x+"
+    bg = {}
+    for e in done:
+        if e.get("bias"):
+            bg.setdefault(e["bias"], []).append(e)
+    pct = lambda a: round(100 * sum(a) / len(a)) if a else None
+    by_bias = sorted([{"k": k, "n": len(v), "cont": pct([x["out"]["cont"] for x in v]), "fade": pct([x["out"]["fade"] for x in v]),
+                       "r1": pct([x["out"]["r1_hit"] for x in v if "r1_hit" in x["out"]]),
+                       "s1": pct([x["out"]["s1_held"] for x in v if "s1_held" in x["out"]])} for k, v in bg.items()], key=lambda z: z["k"])
     return {"n": len(done), "pending": len(log) - len(done), "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
-            "by_session": grp(lambda e: e.get("sess") or "regular")}
+            "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias}
+
+
+# ---------- support, resistance and a rule-based guess ----------
+LV_N = 25          # levels are worked out for the top stocks by score
+LV_BARS = "6mo"
+
+
+def _cluster(levels, tol=0.04):
+    """Merge nearby price levels (within 4%). Each level is (price, label); more touches make a level stronger."""
+    out = []
+    for p, why in sorted(levels):
+        if out and p <= out[-1]["p"] * (1 + tol):
+            g = out[-1]
+            g["n"] += 1
+            g["p"] = (g["p"] * (g["n"] - 1) + p) / g["n"]
+            if why not in g["why"]:
+                g["why"].append(why)
+        else:
+            out.append({"p": p, "n": 1, "why": [why]})
+    return out
+
+
+def _rnd(p):
+    return round(p, 4 if p < 1 else 3 if p < 10 else 2)
+
+
+def raw_levels(bars, today_iso):
+    """Price levels from daily history: swing highs and lows, the prior close and prior day. bars oldest first, with date 'd'."""
+    if not bars or len(bars) < 6:
+        return None
+    k = 2
+    hs, ls = [], []
+    for i in range(k, len(bars) - k):
+        if all(bars[i]["h"] >= bars[j]["h"] for j in range(i - k, i + k + 1)):
+            hs.append(bars[i]["h"])
+        if all(bars[i]["l"] <= bars[j]["l"] for j in range(i - k, i + k + 1)):
+            ls.append(bars[i]["l"])
+    prev = bars[-2] if bars[-1].get("d") == today_iso else bars[-1]      # the last completed session
+    return {"prev_c": prev["c"], "prev_l": prev["l"], "prev_h": prev["h"], "ph": hs[-12:], "pl": ls[-12:], "hi": max(b["h"] for b in bars), "n": len(bars)}
+
+
+def _round_up(p, n=3):
+    step = 0.05 if p < 0.5 else 0.10 if p < 1 else 0.25 if p < 3 else 0.5 if p < 10 else 1.0
+    base = math.floor(p / step + 1e-9) * step
+    return [round(base + step * i, 4) for i in range(1, n + 1)]
+
+
+def make_levels(raw, price, chg, stage, rvol):
+    """Turns the saved history levels into support and resistance for the current price, plus a rule-based guess."""
+    sup, res = [], []
+    if raw:
+        for p in raw["ph"] + [raw["prev_h"]]:
+            if p > price * 1.01:
+                res.append((p, "earlier high"))
+        if raw["hi"] > price * 1.01:
+            res.append((raw["hi"], "6-month high"))
+        for p in raw["pl"]:
+            if p < price * 0.99:
+                sup.append((p, "swing low"))
+        if raw["prev_c"] < price * 0.99:
+            sup.append((raw["prev_c"], "yesterday's close"))
+        if raw["prev_l"] < price * 0.99:
+            sup.append((raw["prev_l"], "yesterday's low"))
+        if chg >= 30 and raw["prev_c"] < price:
+            sup.append((raw["prev_c"] + (price - raw["prev_c"]) / 2, "half of today's move"))
+    R = [x for x in _cluster(res) if x["p"] <= price * 4][:3]
+    S = [x for x in reversed(_cluster(sup)) if x["p"] >= price * 0.2][:3]          # nearest first
+    R.sort(key=lambda x: x["p"])
+    for p in _round_up(price):                                                       # round numbers fill any gap above
+        if len(R) >= 2:
+            break
+        if all(abs(p / x["p"] - 1) > 0.04 for x in R):
+            R.append({"p": p, "n": 1, "why": ["round number"]})
+    R = sorted(R, key=lambda x: x["p"])[:3]
+    sl = [{"p": _rnd(x["p"]), "why": " and ".join(x["why"]), "n": x["n"]} for x in S]
+    rl = [{"p": _rnd(x["p"]), "why": " and ".join(x["why"]), "n": x["n"]} for x in R]
+    up = round((rl[0]["p"] / price - 1) * 100, 1) if rl else None          # room to the first resistance
+    dn = round((1 - sl[0]["p"] / price) * 100, 1) if sl else None          # distance down to the first support
+    risk = stage == "Extended" or chg >= 100 or price < 0.5
+    if stage == "Extended" or chg >= 150:
+        bias = "Fade risk"
+    elif raw and stage in ("Early", "Building") and rvol >= 8 and up is not None and up >= 5:
+        bias = "Leaning up"
+    else:
+        bias = "50/50"
+    def fmt(p):
+        t = f"{p:.4f}".rstrip("0") if p < 1 else f"{p:.2f}"
+        return "$" + (t if "." not in t or len(t.split(".")[1]) >= 2 else f"{p:.2f}")
+    parts = []
+    if sl:
+        parts.append(f"needs to hold {fmt(sl[0]['p'])}")
+    if rl:
+        parts.append(f"break {fmt(rl[0]['p'])} resistance" + (f", may push {fmt(rl[1]['p'])}" + (f" to {fmt(rl[-1]['p'])}" if len(rl) > 2 else "") if len(rl) > 1 else ""))
+    if risk:
+        parts.append("high risk" + (" penny" if price < 0.5 else ""))
+    parts.append({"Leaning up": "momentum leaning up", "Fade risk": "already extended, fade risk", "50/50": "momentum 50/50"}[bias])
+    return {"s": sl, "r": rl, "up": up, "down": dn, "bias": bias, "note": " - ".join(parts)}
 
 
 # ---------- main ----------
@@ -233,6 +339,24 @@ def main():
             alerts.append({"id": f"mom-{r['t']}-{today}", "t": r["t"], "kind": "momentum",
                            "msg": (f"Also on the squeeze list ({on_sq['decision']}, score {on_sq['score']}). " if on_sq else "") +
                                   f"{r['stage']}: {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Score {r['score']}."})
+    lvc = state.setdefault("lv", {})
+    need = [r["t"] for r in rows[:LV_N] if r["t"] not in lvc]
+    if need:
+        try:
+            got = fetch_bars(need, LV_BARS)
+        except Exception as ex:
+            got = {}
+            print("levels skipped:", ex)
+        for t in need:
+            lvc[t] = raw_levels(got.get(t), today) or {}
+    for r in rows[:LV_N]:
+        lv = make_levels(lvc.get(r["t"]) or None, r["p"], r["chg"], r["stage"], r["rvol"])
+        r["lv"] = lv
+        s0 = seen[r["t"]]
+        if "bias" not in s0:
+            s0["s1"] = lv["s"][0]["p"] if lv["s"] else None
+            s0["r1"] = lv["r"][0]["p"] if lv["r"] else None
+            s0["bias"] = lv["bias"]
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
     out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "flags": flags, "count": len(rows), "stats": summarize(log)}
@@ -263,6 +387,10 @@ def fill_outcomes():
             close0, close1 = float(h["Close"].iloc[0]), float(h["Close"].iloc[1])
             r = lambda x: round((x / p - 1) * 100, 1)
             e["out"] = {"close0": r(close0), "close1": r(close1), "high": r(hi_rest), "cont": r(hi_rest) >= CONT_PCT, "fade": r(close1) <= FADE_PCT}
+            if e.get("r1"):
+                e["out"]["r1_hit"] = float(h["High"].iloc[1]) >= e["r1"]                      # next day reached the first resistance
+            if e.get("s1"):
+                e["out"]["s1_held"] = float(h["Low"].iloc[1]) >= e["s1"] * 0.98               # next day stayed above the first support (2% leeway)
             n += 1
         except Exception as ex:
             print("outcome failed", e["t"], ex)
@@ -341,14 +469,14 @@ def fetch_base_candidates():
     return out[:200]
 
 
-def fetch_bars(tickers):
+def fetch_bars(tickers, period="2mo"):
     """Daily bars from Yahoo for each ticker, in chunks. Returns {ticker: [bars]}."""
     import yfinance as yf
     res = {}
     for i in range(0, len(tickers), 50):
         chunk = tickers[i:i + 50]
         try:
-            df = yf.download(chunk, period="2mo", interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True)
+            df = yf.download(chunk, period=period, interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True)
         except Exception as e:
             print("download failed", e)
             continue
@@ -356,7 +484,8 @@ def fetch_bars(tickers):
             try:
                 d = df if len(chunk) == 1 else df[t]
                 d = d.dropna(subset=["Close", "High", "Low", "Volume"])
-                res[t] = [{"h": float(a), "l": float(b), "c": float(c), "v": float(v)} for a, b, c, v in zip(d["High"], d["Low"], d["Close"], d["Volume"])]
+                res[t] = [{"h": float(a), "l": float(b), "c": float(c), "v": float(v), "d": ix.date().isoformat()}
+                          for ix, a, b, c, v in zip(d.index, d["High"], d["Low"], d["Close"], d["Volume"])]
             except Exception:
                 pass
     return res

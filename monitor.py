@@ -14,6 +14,7 @@ MOVE15 = 0.05          # alert when the price moves 5% or more in 15 minutes
 DAYMOVE = 0.10         # alert when the price is 10% or more away from yesterday's close
 VOLX = 4.0             # alert when the last 15 minutes trade 4x the normal volume for 15 minutes
 MIN_VOL15 = 50_000     # ...and at least this many shares
+CHARGE_PCT = 0.25 + 0.25 * 0.18 + 0.2   # 0.25% fee, 18% GST on that fee, 0.2% brokerage (edit to match your broker)
 PLUS = 0.10            # reminder when a holding is up 10% from your buy price
 DEFAULT_COOLDOWN = 60  # minutes before the same alert can repeat
 LABEL = {"stop": "Stop loss reached", "target": "Take profit reached", "move15_up": "Sudden rise", "move15_down": "Sudden drop",
@@ -97,6 +98,19 @@ def px(p):
     return f"${p:.3f}" if p < 1 else f"${p:.2f}"
 
 
+def recover_shares(h, p):
+    """Shares to sell now to get back the original cost plus charges, or None if a partial sale cannot do it."""
+    try:
+        q, bp = float(h.get("q") or 0), float(h["bp"])
+    except Exception:
+        return None
+    if q <= 0 or p <= bp:
+        return None
+    need = bp * q * (1 + CHARGE_PCT / 100)
+    n = int(-(-need // p)) if need / p == int(need / p) else int(need / p) + 1
+    return (n, int(q)) if n < q else None
+
+
 def detect(h, q, state, now):
     """Returns the new alerts for one holding. state remembers when each alert last fired."""
     t, p, alerts = h["t"], q["price"], []
@@ -120,7 +134,7 @@ def detect(h, q, state, now):
     if q.get("vol15x") and q["vol15x"] >= VOLX and q["vol15"] >= MIN_VOL15:
         fire("volume", f"{t} traded {q['vol15']:,} shares in 15 minutes, {q['vol15x']:.1f}x the normal pace.")
     if h.get("bp") and p >= h["bp"] * (1 + PLUS):
-        fire("plus10", f"{t} is up {(p / h['bp'] - 1) * 100:.0f}% from your buy price. Consider moving your stop to breakeven.")
+        fire("plus10", f"{t} is up {(p / h['bp'] - 1) * 100:.0f}% from your buy price. Consider moving your stop to breakeven." + ((lambda r: f" To recover your cost plus charges, sell {r[0]} of {r[1]} shares." if r else "")(recover_shares(h, p))))
     return alerts
 
 
