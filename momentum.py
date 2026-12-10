@@ -79,8 +79,8 @@ def stage_of(chg, rvol):
     return None
 
 
-def score_row(chg, rvol, turn, flt, dollar):
-    """Returns (score 0-100, stage) or (None, None). turn = volume as % of float."""
+def score_row(chg, rvol, turn, flt, dollar, cap=50):
+    """Returns (score 0-100, stage) or (None, None). turn = volume as % of float. cap = ceiling for Extended stocks (default 50)."""
     st = stage_of(chg, rvol)
     if st is None:
         return None, None
@@ -92,7 +92,7 @@ def score_row(chg, rvol, turn, flt, dollar):
         s -= 6
     s += 5 if dollar >= 1_000_000 else 3 if dollar >= 300_000 else 0
     if st == "Extended":
-        s = min(s, 50)                                                           # already up 150%+: chasing it is the riskiest case, so it never ranks at the top
+        s = min(s, cap)                                                          # already up 150%+: chasing it is the riskiest case, so it is capped at 50 unless continuation() lifts the cap
     return round(clamp(s, 0, 100)), st
 
 
@@ -153,6 +153,82 @@ def evaluate(rows, sess):
     return out
 
 
+HIST_KEEP, HIST_TICKERS = 60, 60
+
+
+def _step(p):
+    return 0.05 if p < 0.5 else 0.10 if p < 1 else 0.25 if p < 3 else 0.5 if p < 10 else 1.0
+
+
+def continuation(hist, sess):
+    """Does an Extended stock keep going? Looks at this session's readings (about 15 minutes apart).
+    Returns (bonus, notes). bonus -20..+50 moves the cap of 50. With fewer than 4 readings: (0, []), so the cap stays at 50."""
+    obs = [o for o in (hist or []) if o.get("sess") == sess]
+    if len(obs) < 4:
+        return 0, []
+    bonus, notes = 0, []
+    # 1) new highs: how many of the last 6 readings set a new high for the session
+    run, newh = 0.0, []
+    for o in obs:
+        newh.append(o["p"] > run * 1.0005 and run > 0)
+        run = max(run, o["p"])
+    n = sum(newh[-6:])
+    k = min(6, len(obs))
+    b = 20 if n >= 4 else 18 if n == 3 else 12 if n == 2 else 6 if n == 1 else 0
+    bonus += b
+    notes.append(f"new highs in {n} of last {k} readings")
+    # 2) holding near the high
+    hi, last = max(o["p"] for o in obs), obs[-1]["p"]
+    off = (hi - last) / hi * 100 if hi else 0
+    b = 12 if off <= 3 else 6 if off <= 8 else 0 if off <= 15 else -12
+    bonus += b
+    notes.append(f"{off:.0f}% below the high" if off >= 1 else "at the high")
+    # 2b) volume trend: volume traded per minute, latest 3 intervals vs the ones before
+    rates = []
+    for a, c in zip(obs, obs[1:]):
+        try:
+            mins = max((dt.datetime.fromisoformat(c["ts"]) - dt.datetime.fromisoformat(a["ts"])).total_seconds() / 60, 1)
+        except Exception:
+            mins = 15
+        rates.append(max(c["vol"] - a["vol"], 0) / mins)
+    late, early = rates[-3:], rates[:-3]
+    if early and sum(early) > 0:
+        ratio = (sum(late) / len(late)) / (sum(early) / len(early))
+        b = 15 if ratio >= 1.0 else 5 if ratio >= 0.6 else -10
+        bonus += b
+        notes.append("volume pace " + ("rising or steady" if ratio >= 1.0 else "slowing" if ratio >= 0.6 else "drying up"))
+    elif sum(late) == 0:
+        bonus -= 10
+        notes.append("no new volume")
+    # 3) round-number levels broken since the first reading of the session
+    st = _step(obs[0]["p"])
+    crossed = int(last / st + 1e-9) - int(obs[0]["p"] / st + 1e-9)
+    if crossed >= 1:
+        b = 10 if crossed >= 3 else 4
+        bonus += b
+        notes.append(f"{crossed} round-number level{'s' if crossed > 1 else ''} broken")
+    return max(-20, min(50, bonus)), notes
+
+
+def apply_continuation(rows, hist, sess):
+    """Extended stocks: score = min(uncapped score, 50 + bonus). Re-sorts. Other stages are untouched."""
+    for r in rows:
+        if r["stage"] != "Extended":
+            continue
+        raw, _ = score_row(r["chg"], r["rvol"], r["turn"], r.get("flt"), r["dollar"], cap=100)
+        bonus, notes = continuation(hist.get(r["t"]), sess)
+        r["score"] = round(min(raw, 50 + bonus))
+        r["cont"] = {"bonus": bonus, "notes": notes, "raw": raw}
+    rows.sort(key=lambda x: -x["score"])
+
+
+def record_hist(rows, hist, sess, ts):
+    for r in [x for x in rows if x["chg"] >= 15][:HIST_TICKERS]:
+        h = hist.setdefault(r["t"], [])
+        h.append({"p": r["p"], "vol": r["vol"], "sess": sess, "ts": ts})
+        del h[:-HIST_KEEP]
+
+
 # ---------- memory of the day, alerts, statistics ----------
 def roll_day(state, today):
     """At the start of a new day, move yesterday's first flags into the long log (outcomes are filled in later)."""
@@ -162,7 +238,8 @@ def roll_day(state, today):
     for t, s in (state.get("seen") or {}).items():
         log.append({"t": t, "day": state["day"], "ts": s["ts"], "p": s["p"], "chg": s["chg"], "rvol": s["rvol"], "turn": s.get("turn"),
                     "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess"),
-                    "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias")})
+                    "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias"),
+                    "raw": s.get("raw"), "c": s.get("c")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
 
@@ -353,14 +430,22 @@ def main():
     state = roll_day(load(os.path.join(DATA, "momentum_state.json"), {}), today)
     sq = (load(os.path.join(DATA, "squeeze_list.json"), {}) or {}).get("stocks", {})
     seen = state.setdefault("seen", {})
+    hist = state.setdefault("hist", {})
+    record_hist(rows, hist, sess, now.isoformat())
+    apply_continuation(rows, hist, sess)
     bflags = (load(os.path.join(DATA, "base.json"), {}) or {}).get("flags", {})
     alerts = []
     for r in rows:
         s = seen.get(r["t"])
         if s is None:
             seen[r["t"]] = {"ts": now.isoformat(), "p": r["p"], "chg": r["chg"], "rvol": r["rvol"], "turn": r["turn"], "flt": r["flt"],
-                            "stage": r["stage"], "score": r["score"], "sess": sess, "alerted": False}
+                            "stage": r["stage"], "score": r["score"], "sess": sess, "alerted": False,
+                            "raw": (r.get("cont") or {}).get("raw", r["score"])}
             s = seen[r["t"]]
+        ob = hist.get(r["t"]) or []
+        s["c"] = {"score": r["score"], "raw": (r.get("cont") or {}).get("raw", r["score"]), "bonus": (r.get("cont") or {}).get("bonus"),
+                  "notes": (r.get("cont") or {}).get("notes"), "n": len(ob), "p": r["p"], "hi": max([o["p"] for o in ob] + [r["p"]]),
+                  "vol": r["vol"], "chg": r["chg"], "ts": now.isoformat()}
         r["first"], r["first_p"], r["first_stage"] = s["ts"], s["p"], s["stage"]
         r["since"] = round((r["p"] / s["p"] - 1) * 100, 1) if s["p"] else None
         on_sq = sq.get(r["t"]) if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist") else None
