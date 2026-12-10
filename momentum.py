@@ -114,16 +114,22 @@ def fetch_universe(sess):
         t = str(d["name"])
         if not t.isalpha() or d["close"] is None:
             continue
-        chg, vol = d.get("change"), d.get("volume")
+        chg, vol, price = d.get("change"), d.get("volume"), float(d["close"])
+        # "close" is the last regular-session price. Pre-market the move is measured from yesterday's close, and after-hours
+        # from today's close, so the live price is that close adjusted by the extended-session move.
         if sess == "pre" and d.get("premarket_change") is not None:
             chg, vol = d["premarket_change"], d.get("premarket_volume") or vol
+            price = price * (1 + chg / 100)
         elif sess == "post" and d.get("postmarket_change") is not None:
-            chg, vol = d["postmarket_change"], d.get("postmarket_volume") or vol
+            reg = chg or 0                                       # today's regular-session change
+            price = price * (1 + d["postmarket_change"] / 100)
+            chg = ((1 + reg / 100) * (1 + d["postmarket_change"] / 100) - 1) * 100   # total move against yesterday's close
+            vol = d.get("postmarket_volume") or vol
         avg = d.get("average_volume_10d_calc")
         rvol = d.get("relative_volume_10d_calc")
         if sess in ("pre", "post") and avg:       # the scanner's relative volume is for the regular session, so work it out from this session's volume
             rvol = (vol or 0) / avg
-        rows.append({"t": t, "p": float(d["close"]), "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
+        rows.append({"t": t, "p": price, "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
                      "flt": d.get("float_shares_outstanding"), "mc": d.get("market_cap_basic"), "avg": avg})
     return rows
 
