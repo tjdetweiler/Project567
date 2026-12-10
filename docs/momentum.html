@@ -84,11 +84,11 @@ async function loadHolds(){if(!SYNC.repo||!SYNC.token)return;
 async function mutate(fn,msg){var u="https://api.github.com/repos/"+SYNC.repo+"/contents/momentum_holds.json",last="";
  for(var i=0;i<3;i++){
   var g=await fetch(u+"?t="+Date.now(),{cache:"no-store",headers:apiH()}),sha=null,list=[];
-  if(g.ok){var j=await g.json();sha=j.sha;try{list=dec(j.content)}catch(e){}}else if(g.status!==404)throw g.status;
+  if(g.ok){var j=await g.json();sha=j.sha;try{list=dec(j.content)}catch(e){}}else if(g.status>=500&&i<2){await new Promise(function(r){setTimeout(r,1500*(i+1))});continue}else if(g.status!==404)throw g.status;
   list=fn(list);var b={message:msg,content:btoa(unescape(encodeURIComponent(JSON.stringify({updated:new Date().toISOString(),holdings:list},null,1))))};if(sha)b.sha=sha;
   var p=await fetch(u,{method:"PUT",headers:apiH(),body:JSON.stringify(b)});
   if(p.ok){HL=list;return}
-  if((p.status===409||p.status===422)&&i<2){await new Promise(function(r){setTimeout(r,700*(i+1))});continue}
+  if((p.status===409||p.status===422||p.status>=500)&&i<2){await new Promise(function(r){setTimeout(r,700*(i+1))});continue}
   try{last=String((await p.json()).message||"").split("\n")[0]}catch(e){}
   throw p.status+(last?" - "+last:"")}}
 function openBuy(t,k){var src=k==="b"?B:D,row=src&&src.rows.filter(function(x){return x.t===t})[0];if(!row)return;BUY={t:t,k:k};
@@ -166,7 +166,7 @@ $("bcancel").onclick=function(){$("bf").style.display="none"};
 $("bsave").onclick=async function(){if(!BUY)return;var q=+$("bq").value,bp=+$("bb").value,sp=+$("bs").value,tp=+$("bt").value;
  if(!(q>0)||!(bp>0)){$("bmsg").textContent="Enter the number of shares and your buy price.";return}
  $("bmsg").textContent="Saving…";var e0={t:BUY.t,bp:bp,q:q,sp:sp||0,tp:tp||0,bd:today0(),src:BUY.k==="b"?"base":"momentum"};
- try{await mutate(function(l){return l.filter(function(x){return x.t!==e0.t||x.sold}).concat([e0])},"Bought "+e0.t);$("bf").style.display="none";renderHolds();$("hd").open=true}catch(er){$("bmsg").textContent="Could not save (error "+er+"). Check the token has Contents read and write on the private repo."}};$("v2").onclick=function(){setView(2)};
+ try{await mutate(function(l){return l.filter(function(x){return x.t!==e0.t||x.sold}).concat([e0])},"Bought "+e0.t);$("bf").style.display="none";renderHolds();$("hd").open=true}catch(er){var c=parseInt(er,10);$("bmsg").textContent="Could not save (error "+er+"). "+(c>=500?"GitHub had a temporary problem. Wait a minute and tap Save again.":(c===401||c===403||c===404)?"Check the token has Contents read and write on the private repo, and the repo name is exact.":"Tap Save again, and tell me this error if it repeats.")}};$("v2").onclick=function(){setView(2)};
 $("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
 </script>
 </body>
