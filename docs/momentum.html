@@ -26,10 +26,12 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <h1>Momentum Watch</h1>
 <div class="sub" id="st">Loading…</div>
 <div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
-<div class="card"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Running</option><option>Extended</option></select></div>
+<div class="row" style="margin-top:8px"><button id="v1" class="pri">Moving now</button><button id="v2">Quiet base</button></div>
+<div class="card" id="mvf"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Running</option><option>Extended</option></select></div>
 <div><div class="mut">Squeeze screener</div><select id="fq"><option value="all">All</option><option value="on">On the squeeze list</option></select></div>
 <div><div class="mut">Minimum score</div><select id="fm"><option value="0">Any</option><option value="40">40</option><option value="55">55</option><option value="70">70</option></select></div></div></div>
 <div id="list"></div>
+<div id="blist" style="display:none"></div>
 <details class="card"><summary><b>What the labels mean</b></summary>
 <div class="ln"><b>Early:</b> Up 5% to 40% on at least 3x normal volume. The move may be starting. These are what the statistics below test.</div>
 <div class="ln"><b>Building:</b> Volume is 5x or more but the price has barely moved. The earliest sign, and the least certain.</div>
@@ -38,12 +40,13 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Relative volume:</b> Today's volume divided by the usual volume. Higher is stronger.</div>
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
 <div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
+<div class="ln"><b>Quiet base:</b> A flat price for about 10 days (range 30% or less, change between -5% and +15%) while volume builds (the last 3 days at least 1.5x the first 6). It is checked once a day after the close. Many such stocks just stay flat, so the track record is the test. A "Moving now" stock that was on this list shows a "Was on the quiet base list" line.</div>
 <div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
 </details>
-<details class="card"><summary><b>Track record</b></summary><div class="mut" id="tr" style="margin-top:8px">Loading…</div><div id="trt"></div></details>
+<details class="card"><summary><b>Track record</b></summary><div class="mut" id="tr" style="margin-top:8px">Loading…</div><div id="trt"></div><div id="trb"></div></details>
 <details class="card"><summary style="font-weight:600">Notes and risks</summary><div class="mut" style="margin-top:6px">This is a watch list, not advice. Many of these stocks fall as fast as they rise, and the spreads can be wide.</div></details>
 <script>
-var $=function(i){return document.getElementById(i)},SYNC={},D=null;
+var $=function(i){return document.getElementById(i)},SYNC={},D=null,B=null,VIEW=1;
 try{SYNC=JSON.parse(localStorage.getItem("sq_sync_v1")||"{}")}catch(e){}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})}catch(e){}
@@ -60,6 +63,7 @@ function render(){
   '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
   '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
   '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
+  (r.base?'<div class="ln"><b>Was on the quiet base list:</b> since '+esc(r.base.day)+' at $'+r.base.p+' ('+(r.base.since>0?"+":"")+r.base.since+'% since)</div>':"")+
   (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
   '<details class="dsec"><summary>More details</summary><div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+'</div>'+
   '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
@@ -75,6 +79,27 @@ async function load(){
  try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/momentum.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});
   if(r.ok){D=await r.json();render()}else if(r.status===404)$("st").innerHTML="<b>No data yet:</b> The momentum workflow has not run. Start it from the Actions tab (momentum-watch), during US pre-market, market or after-hours.";
   else $("st").innerHTML="<b>Could not load:</b> error "+r.status+". Check the token has Contents read access to the private repo."}catch(e){$("st").textContent="Could not load. Check your connection."}}
+function renderBase(){
+ if(!B){$("blist").innerHTML='<div class="card mut">No quiet-base data yet. It runs once a day after the US close (start quiet-base-scan from the Actions tab).</div>';return}
+ var rows=B.rows;
+ $("blist").innerHTML='<div class="sub"><b>Updated:</b> '+tm(B.asof)+'<br><b>Stocks in a quiet base:</b> '+B.count+'</div>'+(rows.length?rows.map(function(r){var sc=r.score>=65?"g":r.score>=50?"y":"";
+  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge y">Quiet base</span></div>'+
+  '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span></div>'+
+  '<div class="ln"><b>Price:</b> $'+r.p+'</div>'+
+  '<div class="ln"><b>Volume build:</b> '+r.ratio+'x the earlier days</div>'+
+  '<div class="ln"><b>10-day price range:</b> '+r.rng+'%</div>'+
+  '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
+  (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
+  '<details class="dsec"><summary>More details</summary><div class="ln"><b>First flagged:</b> '+esc(r.first_day)+' at $'+r.first_p+'</div>'+
+  '<div class="ln"><b>10-day price change:</b> '+(r.chg10>0?"+":"")+r.chg10+'%</div>'+
+  '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
+  '<div class="ln"><b>Average money traded per day:</b> $'+num(r.dollar)+'</div></details></div>'}).join(""):'<div class="card mut">Nothing matches the filter.</div>');
+ var s=B.stats||{n:0,pending:0},t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median day-10 close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+x.med0+"%</td></tr>"}).join("")+"</table>":""};
+ $("trb").innerHTML="<h2>Quiet base</h2>"+(s.n?"<div class=\"mut\"><b>Checked flags:</b> "+s.n+" · <b>Waiting:</b> "+s.pending+"<br><b>Continued:</b> reached 20% above the flag price within 10 trading days<br><b>Faded:</b> day-10 close 10% or more below it</div>"+t("By score",s.by_score)+t("By volume build",s.by_ratio):"<div class=\"mut\">No results yet. Each flag is checked 10 trading days later.</div>")}
+function setView(v){VIEW=v;$("v1").className=v===1?"pri":"";$("v2").className=v===2?"pri":"";$("list").style.display=v===1?"":"none";$("mvf").style.display=v===1?"":"none";$("blist").style.display=v===2?"":"none";renderBase()}
+async function loadBase(){try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/base.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});if(r.ok){B=await r.json();renderBase()}}catch(e){}}
+var _l0=load;load=async function(){await _l0();await loadBase()};
+$("v1").onclick=function(){setView(1)};$("v2").onclick=function(){setView(2)};
 $("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
 </script>
 </body>
