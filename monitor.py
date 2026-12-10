@@ -40,7 +40,11 @@ def market_open(now=None):
 
 
 def open_holdings():
-    return [h for h in load(os.path.join(DATA, "holdings.json"), {}).get("holdings", []) if h.get("t")]
+    main = [h for h in load(os.path.join(DATA, "holdings.json"), {}).get("holdings", []) if h.get("t")]
+    have = {h["t"] for h in main}
+    # stocks bought from the momentum page are kept in their own file so the two pages never overwrite each other
+    extra = [h for h in load(os.path.join(DATA, "momentum_holds.json"), {}).get("holdings", []) if h.get("t") and not h.get("sold") and h["t"] not in have]
+    return main + extra
 
 
 def gate():

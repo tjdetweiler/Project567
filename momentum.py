@@ -97,14 +97,15 @@ def score_row(chg, rvol, turn, flt, dollar):
 
 
 # ---------- data ----------
-def fetch_universe(sess):
+def fetch_universe(sess, names=None):
     import requests
     cols = ["name", "close", "change", "volume", "relative_volume_10d_calc", "average_volume_10d_calc", "float_shares_outstanding",
             "market_cap_basic", "premarket_change", "premarket_volume", "postmarket_change", "postmarket_volume"]
     body = {"markets": ["america"], "symbols": {"query": {"types": []}, "tickers": []}, "options": {"lang": "en"}, "columns": cols,
-            "filter": [{"left": "close", "operation": "in_range", "right": [M_MIN_PRICE, M_MAX_PRICE]},
-                       {"left": "exchange", "operation": "in_range", "right": ["NASDAQ", "NYSE", "AMEX"]}],
-            "sort": {"sortBy": "relative_volume_10d_calc", "sortOrder": "desc"}, "range": [0, 400]}
+            "filter": ([{"left": "name", "operation": "in_range", "right": list(names)}] if names else
+                       [{"left": "close", "operation": "in_range", "right": [M_MIN_PRICE, M_MAX_PRICE]},
+                        {"left": "exchange", "operation": "in_range", "right": ["NASDAQ", "NYSE", "AMEX"]}]),
+            "sort": {"sortBy": "relative_volume_10d_calc", "sortOrder": "desc"}, "range": [0, (len(names) + 10) if names else 400]}
     r = requests.post("https://scanner.tradingview.com/america/scan", json=body, timeout=60,
                       headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
     r.raise_for_status()
@@ -254,7 +255,7 @@ def _round_up(p, n=3):
     return [round(base + step * i, 4) for i in range(1, n + 1)]
 
 
-def make_levels(raw, price, chg, stage, rvol):
+def make_levels(raw, price, chg, stage, rvol, bias_override=None):
     """Turns the saved history levels into support and resistance for the current price, plus a rule-based guess."""
     sup, res = [], []
     if raw:
@@ -302,8 +303,42 @@ def make_levels(raw, price, chg, stage, rvol):
         parts.append(f"break {fmt(rl[0]['p'])} resistance" + (f", may push {fmt(rl[1]['p'])}" + (f" to {fmt(rl[-1]['p'])}" if len(rl) > 2 else "") if len(rl) > 1 else ""))
     if risk:
         parts.append("high risk" + (" penny" if price < 0.5 else ""))
-    parts.append({"Leaning up": "momentum leaning up", "Fade risk": "already extended, fade risk", "50/50": "momentum 50/50"}[bias])
+    if bias_override:
+        bias = bias_override
+    parts.append({"Leaning up": "momentum leaning up", "Fade risk": "already extended, fade risk", "50/50": "momentum 50/50", "Leaning down": "leaning down"}[bias])
     return {"s": sl, "r": rl, "up": up, "down": dn, "bias": bias, "note": " - ".join(parts)}
+
+
+# ---------- stocks you bought from the momentum page: keep their price and estimates fresh ----------
+def update_held(sess, today, lvc, rows_by_t):
+    """Price, volume and support/resistance estimates for every open stock in momentum_holds.json."""
+    hd = (load(os.path.join(DATA, "momentum_holds.json"), {}) or {}).get("holdings", [])
+    hts = sorted({h["t"] for h in hd if h.get("t") and not h.get("sold")})
+    if not hts:
+        return []
+    live = {}
+    try:
+        live = {r["t"]: r for r in fetch_universe(sess, hts)}
+    except Exception as ex:
+        print("held prices skipped:", ex)
+    need = [t for t in hts if t not in lvc]
+    if need:
+        try:
+            got = fetch_bars(need, LV_BARS)
+        except Exception as ex:
+            got = {}
+            print("held levels skipped:", ex)
+        for t in need:
+            lvc[t] = raw_levels(got.get(t), today) or {}
+    out = []
+    for t in hts:
+        r = live.get(t) or rows_by_t.get(t)
+        if not r:
+            continue
+        stage = stage_of(r["chg"], r["rvol"])
+        lv = make_levels(lvc.get(t) or None, r["p"], r["chg"], stage or "Held", r["rvol"])
+        out.append({"t": t, "p": round(r["p"], 4), "chg": round(r["chg"], 1), "rvol": round(r["rvol"], 1), "stage": stage, "lv": lv})
+    return out
 
 
 # ---------- main ----------
@@ -357,9 +392,10 @@ def main():
             s0["s1"] = lv["s"][0]["p"] if lv["s"] else None
             s0["r1"] = lv["r"][0]["p"] if lv["r"] else None
             s0["bias"] = lv["bias"]
+    held = update_held(sess, today, lvc, {r["t"]: r for r in rows})
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
-    out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "flags": flags, "count": len(rows), "stats": summarize(log)}
+    out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log)}
     save(os.path.join(DATA, "momentum.json"), out)
     save(os.path.join(DATA, "momentum_state.json"), state)
     send_alerts(alerts)
@@ -500,7 +536,15 @@ def base_stats(log):
         return sorted([{"k": k, "n": len(v), "cont": round(100 * sum(1 for x in v if x["out"]["cont"]) / len(v)),
                         "fade": round(100 * sum(1 for x in v if x["out"]["fade"]) / len(v)),
                         "med0": round(sorted(x["out"]["close10"] for x in v)[len(v) // 2], 1)} for k, v in g.items()], key=lambda z: str(z["k"]))
-    return {"n": len(done), "pending": len(log) - len(done),
+    bg = {}
+    for e in done:
+        if e.get("bias"):
+            bg.setdefault(e["bias"], []).append(e)
+    pct = lambda a: round(100 * sum(a) / len(a)) if a else None
+    by_bias = sorted([{"k": k, "n": len(v), "cont": pct([x["out"]["cont"] for x in v]), "fade": pct([x["out"]["fade"] for x in v]),
+                       "r1": pct([x["out"]["r1_hit"] for x in v if "r1_hit" in x["out"]]),
+                       "s1": pct([x["out"]["s1_held"] for x in v if "s1_held" in x["out"]])} for k, v in bg.items()], key=lambda z: z["k"])
+    return {"n": len(done), "pending": len(log) - len(done), "by_bias": by_bias,
             "by_score": grp(lambda e: "65 and above" if e["score"] >= 65 else "50 to 64" if e["score"] >= 50 else "35 to 49"),
             "by_ratio": grp(lambda e: "4x and above" if e["ratio"] >= 4 else "2.5x to 4x" if e["ratio"] >= 2.5 else "1.5x to 2.5x")}
 
@@ -509,7 +553,7 @@ def run_base():
     now = dt.datetime.now(dt.timezone.utc)
     today = now.astimezone(ET).date()
     cands = fetch_base_candidates()
-    bars = fetch_bars([c["t"] for c in cands])
+    bars = fetch_bars([c["t"] for c in cands], LV_BARS)
     sq = (load(os.path.join(DATA, "squeeze_list.json"), {}) or {}).get("stocks", {})
     logp = os.path.join(DATA, "base_log.json")
     log = load(logp, [])
@@ -526,6 +570,22 @@ def run_base():
         else:
             e0 = {"t": r["t"], "day": today.isoformat(), "p": r["p"], "score": r["score"], "ratio": r["ratio"], "rng": r["rng"], "flt": r["flt"]}
             log.append(e0)
+        raw = raw_levels(b, today.isoformat())
+        up_guess = None
+        lv = make_levels(raw, r["p"], 0, "Base", 0)
+        if raw:                                    # for a base: leaning up needs a decent score, a price that is not sinking, and room before resistance
+            if r["score"] >= 55 and r["chg10"] >= 0 and lv["up"] is not None and lv["up"] >= 5:
+                up_guess = "Leaning up"
+            elif r["chg10"] < -2:
+                up_guess = "Leaning down"
+            else:
+                up_guess = "50/50"
+            lv = make_levels(raw, r["p"], 0, "Base", 0, up_guess)
+        r["lv"] = lv
+        if "bias" not in e0 and raw:
+            e0["s1"] = lv["s"][0]["p"] if lv["s"] else None
+            e0["r1"] = lv["r"][0]["p"] if lv["r"] else None
+            e0["bias"] = lv["bias"]
         r["first_day"], r["first_p"] = e0["day"], e0["p"]
         r["since"] = round((r["p"] / e0["p"] - 1) * 100, 1) if e0["p"] else None
         if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist"):
@@ -554,6 +614,10 @@ def fill_base_outcomes(bars_fn=None):
             hi, c10 = max(x["h"] for x in b[1:11]), b[10]["c"]
             r = lambda x: round((x / p - 1) * 100, 1)
             e["out"] = {"high": r(hi), "close10": r(c10), "cont": r(hi) >= B_CONT_PCT, "fade": r(c10) <= B_FADE_PCT}
+            if e.get("r1"):
+                e["out"]["r1_hit"] = hi >= e["r1"]                                      # reached the first resistance within 10 trading days
+            if e.get("s1"):
+                e["out"]["s1_held"] = min(x["l"] for x in b[1:11]) >= e["s1"] * 0.98     # stayed above the first support (2% leeway)
         save(path, log)
     cur = load(os.path.join(DATA, "base.json"), {})
     if cur:
