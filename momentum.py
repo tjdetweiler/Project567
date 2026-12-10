@@ -7,6 +7,7 @@ each flag, so the page can show which kinds of early signals continued and which
 python momentum.py gate       decides whether to run (US pre-market, regular and after-hours; standard library only)
 python momentum.py            scans now, writes momentum.json to the private repo, sends alerts
 python momentum.py outcomes   fills in what happened after earlier flags and updates the statistics
+python momentum.py base       once a day after the close: finds stocks in a quiet base (flat price, rising volume) and logs them
 
 Everything is written to the private repo folder (DATA_DIR, default "data"). The weights below are my starting guesses, so
 the statistics are the real test, not the score."""
@@ -205,6 +206,7 @@ def main():
     state = roll_day(load(os.path.join(DATA, "momentum_state.json"), {}), today)
     sq = (load(os.path.join(DATA, "squeeze_list.json"), {}) or {}).get("stocks", {})
     seen = state.setdefault("seen", {})
+    bflags = (load(os.path.join(DATA, "base.json"), {}) or {}).get("flags", {})
     alerts = []
     for r in rows:
         s = seen.get(r["t"])
@@ -217,6 +219,9 @@ def main():
         on_sq = sq.get(r["t"]) if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist") else None
         if on_sq:
             r["sq"] = on_sq
+        bf = bflags.get(r["t"])
+        if bf:
+            r["base"] = {"day": bf["day"], "p": bf["p"], "since": round((r["p"] / bf["p"] - 1) * 100, 1) if bf["p"] else None}
         if not s["alerted"] and r["score"] >= (40 if on_sq else ALERT_SCORE) and r["stage"] != "Extended":
             s["alerted"] = True
             alerts.append({"id": f"mom-{r['t']}-{today}", "t": r["t"], "kind": "momentum",
@@ -260,8 +265,185 @@ def fill_outcomes():
     cur["stats"] = summarize(log)
     save(os.path.join(DATA, "momentum.json"), cur)
     print("outcomes filled:", n, "| total with outcome:", cur["stats"]["n"])
+    try:
+        fill_base_outcomes()
+    except Exception as ex:
+        print("base outcomes failed:", ex)
+
+
+# ---------- quiet base: flat price for about 10 days while volume builds ----------
+B_DAYS = 10                    # days looked at
+B_MAX_RANGE = 30.0             # high-to-low range over those days, in percent
+B_MIN_RATIO = 1.5              # last 3 days of volume against the first 6 days
+B_MIN_DOLLAR = 25_000          # average dollars traded per day
+B_MIN_SCORE = 35
+B_REPEAT_DAYS = 10             # a stock is logged again only after this many days
+B_CONT_PCT, B_FADE_PCT = 20.0, -10.0   # within the next 10 trading days: high 20% above the flag price = continued; close 10% below = faded
+
+
+def evaluate_base(bars, flt=None):
+    """bars: oldest first, each {'h','l','c','v'}. Returns a dict or None. Pure function, no network."""
+    w = bars[-B_DAYS:]
+    if len(w) < B_DAYS or any(b["l"] <= 0 or b["c"] <= 0 for b in w):
+        return None
+    lo, hi = min(b["l"] for b in w), max(b["h"] for b in w)
+    rng = (hi / lo - 1) * 100
+    chg = (w[-1]["c"] / w[0]["c"] - 1) * 100
+    last = (w[-1]["c"] / w[-2]["c"] - 1) * 100
+    v = [b["v"] for b in w]
+    early, late3, late5, early5 = sum(v[:6]) / 6, sum(v[-3:]) / 3, sum(v[-5:]) / 5, sum(v[:5]) / 5
+    if early <= 0 or early5 <= 0:
+        return None
+    ratio = late3 / early
+    dollar = sum(v) / len(v) * w[-1]["c"]
+    if rng > B_MAX_RANGE or not (-5 <= chg <= 15) or last >= 15 or ratio < B_MIN_RATIO or late5 < 1.2 * early5 or dollar < B_MIN_DOLLAR:
+        return None
+    pos = (w[-1]["c"] - lo) / (hi - lo) if hi > lo else 0.5
+    sc = clamp((B_MAX_RANGE - rng) / (B_MAX_RANGE - 8)) * 30                         # tight range: 8% or less gives 30
+    sc += clamp(math.log(ratio / B_MIN_RATIO) / math.log(4 / B_MIN_RATIO)) * 40      # volume build: 4x or more gives 40
+    sc += 15 if flt and flt <= 20e6 else 8 if flt and flt <= 50e6 else 0
+    sc += 10 if pos >= .5 else 5 if pos >= .3 else 0                                 # closing in the upper part of the range
+    sc += 5 if chg >= 0 else 0
+    sc = round(sc)
+    if sc < B_MIN_SCORE:
+        return None
+    return {"p": round(w[-1]["c"], 4), "score": sc, "ratio": round(ratio, 1), "rng": round(rng, 1), "chg10": round(chg, 1),
+            "dollar": int(dollar), "flt": flt}
+
+
+def fetch_base_candidates():
+    """TradingView pre-filter: liquid enough, price in range, flat month, volume rising. Returns a few hundred symbols at most."""
+    import requests
+    cols = ["name", "close", "average_volume_10d_calc", "average_volume_30d_calc", "float_shares_outstanding", "High.1M", "Low.1M", "Perf.1M"]
+    body = {"markets": ["america"], "symbols": {"query": {"types": []}, "tickers": []}, "options": {"lang": "en"}, "columns": cols,
+            "filter": [{"left": "close", "operation": "in_range", "right": [M_MIN_PRICE, M_MAX_PRICE]},
+                       {"left": "exchange", "operation": "in_range", "right": ["NASDAQ", "NYSE", "AMEX"]},
+                       {"left": "average_volume_10d_calc", "operation": "egreater", "right": 30000}],
+            "sort": {"sortBy": "average_volume_10d_calc", "sortOrder": "desc"}, "range": [0, 1500]}
+    r = requests.post("https://scanner.tradingview.com/america/scan", json=body, timeout=60,
+                      headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
+    r.raise_for_status()
+    out = []
+    for x in r.json().get("data", []):
+        d = dict(zip(cols, x["d"]))
+        t = str(d["name"])
+        a10, a30, perf = d.get("average_volume_10d_calc"), d.get("average_volume_30d_calc"), d.get("Perf.1M")
+        if not t.isalpha() or not a10 or not a30 or perf is None or a10 / a30 < 1.15 or not (-25 <= perf <= 40):
+            continue
+        out.append({"t": t, "flt": d.get("float_shares_outstanding"), "ratio": a10 / a30})
+    out.sort(key=lambda z: -z["ratio"])
+    return out[:200]
+
+
+def fetch_bars(tickers):
+    """Daily bars from Yahoo for each ticker, in chunks. Returns {ticker: [bars]}."""
+    import yfinance as yf
+    res = {}
+    for i in range(0, len(tickers), 50):
+        chunk = tickers[i:i + 50]
+        try:
+            df = yf.download(chunk, period="2mo", interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True)
+        except Exception as e:
+            print("download failed", e)
+            continue
+        for t in chunk:
+            try:
+                d = df if len(chunk) == 1 else df[t]
+                d = d.dropna(subset=["Close", "High", "Low", "Volume"])
+                res[t] = [{"h": float(a), "l": float(b), "c": float(c), "v": float(v)} for a, b, c, v in zip(d["High"], d["Low"], d["Close"], d["Volume"])]
+            except Exception:
+                pass
+    return res
+
+
+def base_stats(log):
+    done = [e for e in log if e.get("out")]
+    def grp(keyf):
+        g = {}
+        for e in done:
+            g.setdefault(keyf(e), []).append(e)
+        return sorted([{"k": k, "n": len(v), "cont": round(100 * sum(1 for x in v if x["out"]["cont"]) / len(v)),
+                        "fade": round(100 * sum(1 for x in v if x["out"]["fade"]) / len(v)),
+                        "med0": round(sorted(x["out"]["close10"] for x in v)[len(v) // 2], 1)} for k, v in g.items()], key=lambda z: str(z["k"]))
+    return {"n": len(done), "pending": len(log) - len(done),
+            "by_score": grp(lambda e: "65 and above" if e["score"] >= 65 else "50 to 64" if e["score"] >= 50 else "35 to 49"),
+            "by_ratio": grp(lambda e: "4x and above" if e["ratio"] >= 4 else "2.5x to 4x" if e["ratio"] >= 2.5 else "1.5x to 2.5x")}
+
+
+def run_base():
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.astimezone(ET).date()
+    cands = fetch_base_candidates()
+    bars = fetch_bars([c["t"] for c in cands])
+    sq = (load(os.path.join(DATA, "squeeze_list.json"), {}) or {}).get("stocks", {})
+    logp = os.path.join(DATA, "base_log.json")
+    log = load(logp, [])
+    rows = []
+    for c in cands:
+        b = bars.get(c["t"])
+        r = evaluate_base(b, c["flt"]) if b else None
+        if not r:
+            continue
+        r["t"] = c["t"]
+        prev = [e for e in log if e["t"] == r["t"] and (today - dt.date.fromisoformat(e["day"])).days < B_REPEAT_DAYS + 4]
+        if prev:
+            e0 = max(prev, key=lambda e: e["day"])
+        else:
+            e0 = {"t": r["t"], "day": today.isoformat(), "p": r["p"], "score": r["score"], "ratio": r["ratio"], "rng": r["rng"], "flt": r["flt"]}
+            log.append(e0)
+        r["first_day"], r["first_p"] = e0["day"], e0["p"]
+        r["since"] = round((r["p"] / e0["p"] - 1) * 100, 1) if e0["p"] else None
+        if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist"):
+            r["sq"] = sq[r["t"]]
+        rows.append(r)
+    rows.sort(key=lambda r: -r["score"])
+    save(logp, log[-KEEP_EVENTS:])
+    save(os.path.join(DATA, "base.json"), {"asof": now.isoformat(), "rows": rows[:TOP], "count": len(rows),
+         "flags": {r["t"]: {"day": r["first_day"], "p": r["first_p"], "score": r["score"]} for r in rows}, "stats": base_stats(log)})
+    print(f"base: {len(cands)} candidates | bars for {len(bars)} | flagged {len(rows)} | top:", [(r["t"], r["score"]) for r in rows[:5]])
+
+
+def fill_base_outcomes(bars_fn=None):
+    """For flags at least 10 trading days old: did the stock reach +20% or close 10% lower?"""
+    path = os.path.join(DATA, "base_log.json")
+    log = load(path, [])
+    today = dt.datetime.now(ET).date()
+    todo = [e for e in log if not e.get("out") and (today - dt.date.fromisoformat(e["day"])).days >= 15][:60]
+    if todo:
+        got = (bars_fn or fetch_bars_after)(todo)
+        for e in todo:
+            b = got.get(e["t"])
+            if not b or len(b) < 11:
+                continue
+            p = e["p"]
+            hi, c10 = max(x["h"] for x in b[1:11]), b[10]["c"]
+            r = lambda x: round((x / p - 1) * 100, 1)
+            e["out"] = {"high": r(hi), "close10": r(c10), "cont": r(hi) >= B_CONT_PCT, "fade": r(c10) <= B_FADE_PCT}
+        save(path, log)
+    cur = load(os.path.join(DATA, "base.json"), {})
+    if cur:
+        cur["stats"] = base_stats(log)
+        save(os.path.join(DATA, "base.json"), cur)
+    print("base outcomes filled:", sum(1 for e in todo if e.get("out")), "| with outcome:", base_stats(log)["n"])
+
+
+def fetch_base_after(events):
+    import yfinance as yf
+    res = {}
+    for e in events:
+        try:
+            d0 = dt.date.fromisoformat(e["day"])
+            h = yf.Ticker(e["t"]).history(start=d0.isoformat(), end=(d0 + dt.timedelta(days=24)).isoformat(), interval="1d", auto_adjust=False)
+            h = h[h.index.map(lambda x: x.date()) >= d0]
+            res[e["t"]] = [{"h": float(a), "l": float(b), "c": float(c), "v": float(v)} for a, b, c, v in zip(h["High"], h["Low"], h["Close"], h["Volume"])]
+        except Exception as ex:
+            print("base outcome failed", e["t"], ex)
+    return res
+
+
+fetch_bars_after = fetch_base_after
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"gate": gate, "outcomes": fill_outcomes}.get(cmd, main)()
+    {"gate": gate, "outcomes": fill_outcomes, "base": run_base}.get(cmd, main)()
