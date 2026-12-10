@@ -40,6 +40,8 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Relative volume:</b> Today's volume divided by the usual volume. Higher is stronger.</div>
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
 <div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
+<div class="ln"><b>Needs to hold, next resistance:</b> Price levels worked out from the last 6 months of daily prices: earlier swing highs and lows, yesterday's close and low, half of today's move, and round numbers when there is no earlier high. Traders watch these levels, but they are not guarantees.</div>
+<div class="ln"><b>Guess:</b> A simple rule, not a forecast. Leaning up: Early or Building stage, volume 8x or more, and at least 5% of room before the first resistance. Fade risk: already up 150% or more. Everything else is 50/50. Each guess is logged and checked the next day, and the Track record shows how often it was right.</div>
 <div class="ln"><b>Quiet base:</b> A flat price for about 10 days (range 30% or less, change between -5% and +15%) while volume builds (the last 3 days at least 1.5x the first 6). It is checked once a day after the close. Many such stocks just stay flat, so the track record is the test. A "Moving now" stock that was on this list shows a "Was on the quiet base list" line.</div>
 <div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
 </details>
@@ -53,6 +55,16 @@ function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeri
  try{return new Date(iso).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})+" IST"}catch(e){return iso}}
 function num(n){return n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(0)+"K":String(n)}
 var SC={Early:"g",Building:"y",Running:"y",Extended:"r"},SN={pre:"Pre-market",regular:"Market open",post:"After-hours",closed:"Closed"};
+function pf(p){return"$"+(p<1?(+p).toFixed(3).replace(/0$/,""):(+p).toFixed(2))}
+var BC={"Leaning up":"g","50/50":"y","Fade risk":"r"};
+function lvHtml(r){var v=r.lv;if(!v)return"";
+ return(v.s&&v.s.length?'<div class="ln"><b>Needs to hold:</b> '+pf(v.s[0].p)+' <span class="mut">('+esc(v.s[0].why)+')</span></div>':"")+
+ (v.r&&v.r.length?'<div class="ln"><b>Next resistance:</b> '+pf(v.r[0].p)+(v.up!=null?' <span class="mut">(+'+v.up+'% away)</span>':"")+'</div>':"")+
+ '<div class="ln"><b>Guess:</b> <span class="'+(BC[v.bias]||"")+'">'+esc(v.bias)+'</span> <span class="mut">(a rule-based estimate)</span></div>'+
+ '<div class="ln mut">'+esc(r.t)+" - "+esc(v.note)+'</div>'}
+function lvMore(r){var v=r.lv;if(!v)return"";
+ var f=function(a){return a.map(function(x){return pf(x.p)+" ("+esc(x.why)+(x.n>1?", touched "+x.n+" times":"")+")"}).join("<br>")};
+ return(v.r&&v.r.length?'<div class="ln"><b>Resistance levels:</b><br>'+f(v.r)+'</div>':"")+(v.s&&v.s.length?'<div class="ln"><b>Support levels:</b><br>'+f(v.s)+'</div>':"")+(v.down!=null?'<div class="ln"><b>Distance to first support:</b> -'+v.down+'%</div>':"")}
 function render(){
  if(!D){return}
  $("st").innerHTML="<b>Updated:</b> "+tm(D.asof)+"<br><b>Session:</b> "+(SN[D.session]||D.session)+"<br><b>Stocks flagged:</b> "+D.count;
@@ -63,16 +75,18 @@ function render(){
   '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
   '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
   '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
+  lvHtml(r)+
   (r.base?'<div class="ln"><b>Was on the quiet base list:</b> since '+esc(r.base.day)+' at $'+r.base.p+' ('+(r.base.since>0?"+":"")+r.base.since+'% since)</div>':"")+
   (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
-  '<details class="dsec"><summary>More details</summary><div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+'</div>'+
+  '<details class="dsec"><summary>More details</summary>'+lvMore(r)+'<div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+'</div>'+
   '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
   '<div class="ln"><b>Money traded:</b> $'+num(r.dollar)+'</div>'+
   '<div class="ln"><b>First flagged:</b> '+tm(r.first)+' at $'+r.first_p+' as '+esc(r.first_stage)+'</div></details></div>'}).join(""):'<div class="card mut">Nothing matches the filters right now.</div>';
  var s=D.stats||{n:0,pending:0};
  $("tr").innerHTML=s.n?("<b>Checked flags:</b> "+s.n+"<br><b>Waiting for results:</b> "+s.pending+"<br><b>Continued:</b> traded 20% above the flag price, same day or next day<br><b>Faded:</b> next day close 10% or more below the flag price"):"No results yet. Results appear one day after a stock is flagged, and the numbers only mean something after a few hundred flags.";
  var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
- $("trt").innerHTML=s.n?t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+ var tb=function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""};
+ $("trt").innerHTML=s.n?tb(s.by_bias)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
 async function load(){
  if(!SYNC.repo||!SYNC.token){$("st").innerHTML="<b>Not connected:</b> Open the Trade journal, save your repo and token under Private repo sync, then come back here.";return}
  $("st").textContent="Loading…";

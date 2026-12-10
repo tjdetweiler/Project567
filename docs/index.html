@@ -305,6 +305,12 @@ async function pullHoldings(){if(!synced()){$("hmsg").textContent="Set up Privat
   try{localStorage.setItem(K,JSON.stringify(S));localStorage.setItem("sq_hsig",JSON.stringify(openHolds()))}catch(e){}
   HEDIT=null;rh();render();$("hmsg").textContent="Loaded from the private repo: "+up+" updated, "+add+" added (repo values win)."}
  catch(e){$("hmsg").textContent="Could not read holdings.json from the repo."}}
+var CH_PCT=0.25,GST_PCT=18,BROK_PCT=0.2;  /* charges: 0.25% fee, 18% GST on that fee, 0.2% brokerage. Change these numbers to match your broker. */
+function recoverTxt(h,c){if(!(h.q>0)||!(h.bp>0)||!(c>0))return"";
+ var cost=h.bp*h.q,fee=(CH_PCT+CH_PCT*GST_PCT/100+BROK_PCT)/100,need=cost*(1+fee),n=Math.ceil(need/c-1e-9);
+ if(c<=h.bp)return"";
+ if(n>=h.q)return c*h.q>=need?"<br><strong>Recover cost:</strong> Only selling all "+h.q+" shares returns your cost plus charges ($"+need.toFixed(2)+"). Selling all gives $"+(c*h.q).toFixed(2)+".":"<br><strong>Recover cost:</strong> Not yet possible. Selling all "+h.q+" shares needs at least $"+(need/h.q).toFixed(3)+" per share to return your cost plus charges ($"+need.toFixed(2)+").";
+ return"<br><strong>Recover cost:</strong> Sell "+n+" of "+h.q+" shares at $"+(+c).toFixed(3)+" to get back $"+need.toFixed(2)+" (cost $"+cost.toFixed(2)+" plus charges $"+(need-cost).toFixed(2)+").<br><strong>Left over:</strong> "+(h.q-n)+" share"+(h.q-n===1?"":"s")+" worth about $"+((h.q-n)*c).toFixed(2)+", with no cost at risk."}
 function qprice(h){var q=QT&&QT.quotes&&QT.quotes[h.t];if(q&&q.price)return{p:q.price,src:"live monitor",t:new Date(QT.asof)};
  var s=(D.stocks||[]).filter(function(x){return x.t===h.t})[0];return s?{p:s.price,src:"latest scan",t:utcDate(D.asof)}:null}
 function alertsFor(t){return((QT&&QT.alerts)||[]).filter(function(a){return a.t===t&&Date.now()-new Date(a.time).getTime()<6*3600000}).slice(-3).reverse()}
@@ -312,7 +318,7 @@ function pl(h){var r=qprice(h);if(!r)return"<strong>Price:</strong> Not availabl
  var c=r.p,v=(c-h.bp)/h.bp*100,m="";
  if(c>=h.tp)m="Take profit reached, consider selling";else if(c<=h.sp)m="Stop reached, consider selling";else if(v>=10)m="Consider moving the stop to breakeven";
  var al=alertsFor(h.t).map(function(a){return esc(fmtDT(new Date(a.time)))+": "+esc(a.msg)}).join("<br>");
- return"<strong>Price:</strong> "+px(c)+' <span class="mut">('+r.src+(r.t?", "+esc(fmtDT(r.t)):"")+")</span><br><strong>Profit or loss:</strong> "+'<span class="'+(v>=0?"g":"r")+'">'+(v>=0?"+":"")+v.toFixed(1)+"%"+(h.q?" ($"+((c-h.bp)*h.q).toFixed(2)+")":"")+"</span>"+(m?"<br><strong>Note:</strong> "+m:"")+(al?"<br><strong>Recent alerts:</strong><br>"+al:"")}
+ return"<strong>Price:</strong> "+(c<10?"$"+(+c).toFixed(3):px(c))+' <span class="mut">('+r.src+(r.t?", "+esc(fmtDT(r.t)):"")+")</span><br><strong>Profit or loss:</strong> "+'<span class="'+(v>=0?"g":"r")+'">'+(v>=0?"+":"")+v.toFixed(1)+"%"+(h.q?" ("+((c-h.bp)*h.q<0?"-":"+")+"$"+Math.abs((c-h.bp)*h.q).toFixed(2)+")":"")+"</span>"+(m?"<br><strong>Note:</strong> "+m:"")+recoverTxt(h,c)+(al?"<br><strong>Recent alerts:</strong><br>"+al:"")}
 function bn(){var t=iso(new Date()),m=S.h.filter(function(h){return !h.sold&&t>=h.rem});$("ban").innerHTML=m.length?'<div class="card" style="border-color:var(--r)"><strong class="r">Sell reminder due:</strong><br>'+m.map(function(h){return esc(h.t)+": sell by "+esc(h.sell)}).join("<br>")+"</div>":""}
 function rh(){var o="";$("holdsw").classList.toggle("hide",!S.h.length);
  S.h.forEach(function(h,i){var due=!h.sold&&iso(new Date())>=h.rem;
