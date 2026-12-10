@@ -27,6 +27,14 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="sub" id="st">Loading…</div>
 <div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
 <div class="row" style="margin-top:8px"><button id="v1" class="pri">Moving now</button><button id="v2">Quiet base</button></div>
+<details class="card" id="hd"><summary><b id="hsum">Holdings</b></summary><div id="hbody" style="margin-top:8px"></div></details>
+<div class="card" id="bf" style="display:none"><b id="bft">I bought this</b>
+<div class="mut" style="margin:4px 0 8px">Saved to your private repo. The holdings monitor then watches it for your stop and target, and the estimates update every 15 minutes.</div>
+<div class="row"><div><div class="mut">Shares</div><input id="bq" type="number" inputmode="decimal" step="1" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div>
+<div><div class="mut">Buy price $</div><input id="bb" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div></div>
+<div class="row" style="margin-top:8px"><div><div class="mut">Stop loss $</div><input id="bs" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div>
+<div><div class="mut">Take profit $</div><input id="bt" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div></div>
+<div class="row" style="margin-top:8px"><button id="bsave" class="pri">Save</button><button id="bcancel">Cancel</button></div><div class="mut" id="bmsg" style="margin-top:6px"></div></div>
 <div class="card" id="mvf"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Running</option><option>Extended</option></select></div>
 <div><div class="mut">Squeeze screener</div><select id="fq"><option value="all">All</option><option value="on">On the squeeze list</option></select></div>
 <div><div class="mut">Minimum score</div><select id="fm"><option value="0">Any</option><option value="40">40</option><option value="55">55</option><option value="70">70</option></select></div></div></div>
@@ -41,7 +49,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
 <div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
 <div class="ln"><b>Needs to hold, next resistance:</b> Price levels worked out from the last 6 months of daily prices: earlier swing highs and lows, yesterday's close and low, half of today's move, and round numbers when there is no earlier high. Traders watch these levels, but they are not guarantees.</div>
-<div class="ln"><b>Guess:</b> A simple rule, not a forecast. Leaning up: Early or Building stage, volume 8x or more, and at least 5% of room before the first resistance. Fade risk: already up 150% or more. Everything else is 50/50. Each guess is logged and checked the next day, and the Track record shows how often it was right.</div>
+<div class="ln"><b>Guess:</b> A simple rule, not a forecast. Leaning up: Early or Building stage, volume 8x or more, and at least 5% of room before the first resistance. Fade risk: already up 150% or more. Everything else is 50/50. For a quiet base: Leaning up needs a score of 55 or more, a price that has not fallen over the 10 days, and at least 5% of room before the first resistance; Leaning down means the price fell more than 2%. Each guess is logged and checked the next day, and the Track record shows how often it was right.</div>
 <div class="ln"><b>Quiet base:</b> A flat price for about 10 days (range 30% or less, change between -5% and +15%) while volume builds (the last 3 days at least 1.5x the first 6). It is checked once a day after the close. Many such stocks just stay flat, so the track record is the test. A "Moving now" stock that was on this list shows a "Was on the quiet base list" line.</div>
 <div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
 </details>
@@ -56,7 +64,7 @@ function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeri
 function num(n){return n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(0)+"K":String(n)}
 var SC={Early:"g",Building:"y",Running:"y",Extended:"r"},SN={pre:"Pre-market",regular:"Market open",post:"After-hours",closed:"Closed"};
 function pf(p){return"$"+(p<1?(+p).toFixed(3).replace(/0$/,""):(+p).toFixed(2))}
-var BC={"Leaning up":"g","50/50":"y","Fade risk":"r"};
+var BC={"Leaning up":"g","50/50":"y","Fade risk":"r","Leaning down":"r"};
 function lvHtml(r){var v=r.lv;if(!v)return"";
  return(v.s&&v.s.length?'<div class="ln"><b>Needs to hold:</b> '+pf(v.s[0].p)+' <span class="mut">('+esc(v.s[0].why)+')</span></div>':"")+
  (v.r&&v.r.length?'<div class="ln"><b>Next resistance:</b> '+pf(v.r[0].p)+(v.up!=null?' <span class="mut">(+'+v.up+'% away)</span>':"")+'</div>':"")+
@@ -65,6 +73,43 @@ function lvHtml(r){var v=r.lv;if(!v)return"";
 function lvMore(r){var v=r.lv;if(!v)return"";
  var f=function(a){return a.map(function(x){return pf(x.p)+" ("+esc(x.why)+(x.n>1?", touched "+x.n+" times":"")+")"}).join("<br>")};
  return(v.r&&v.r.length?'<div class="ln"><b>Resistance levels:</b><br>'+f(v.r)+'</div>':"")+(v.s&&v.s.length?'<div class="ln"><b>Support levels:</b><br>'+f(v.s)+'</div>':"")+(v.down!=null?'<div class="ln"><b>Distance to first support:</b> -'+v.down+'%</div>':"")}
+var HL=[],BUY=null;
+function today0(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function apiH(){return{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github+json","Content-Type":"application/json"}}
+function dec(c){return JSON.parse(decodeURIComponent(escape(atob(String(c).replace(/\s/g,""))))).holdings||[]}
+async function loadHolds(){if(!SYNC.repo||!SYNC.token)return;
+ try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/momentum_holds.json?t="+Date.now(),{cache:"no-store",headers:apiH()});
+  if(r.ok){HL=dec((await r.json()).content)}else if(r.status===404)HL=[]}catch(e){}
+ renderHolds()}
+async function mutate(fn,msg){var u="https://api.github.com/repos/"+SYNC.repo+"/contents/momentum_holds.json",last="";
+ for(var i=0;i<3;i++){
+  var g=await fetch(u+"?t="+Date.now(),{cache:"no-store",headers:apiH()}),sha=null,list=[];
+  if(g.ok){var j=await g.json();sha=j.sha;try{list=dec(j.content)}catch(e){}}else if(g.status!==404)throw g.status;
+  list=fn(list);var b={message:msg,content:btoa(unescape(encodeURIComponent(JSON.stringify({updated:new Date().toISOString(),holdings:list},null,1))))};if(sha)b.sha=sha;
+  var p=await fetch(u,{method:"PUT",headers:apiH(),body:JSON.stringify(b)});
+  if(p.ok){HL=list;return}
+  if((p.status===409||p.status===422)&&i<2){await new Promise(function(r){setTimeout(r,700*(i+1))});continue}
+  try{last=String((await p.json()).message||"").split("\n")[0]}catch(e){}
+  throw p.status+(last?" - "+last:"")}}
+function openBuy(t,k){var src=k==="b"?B:D,row=src&&src.rows.filter(function(x){return x.t===t})[0];if(!row)return;BUY={t:t,k:k};
+ var lv=row.lv||{},sl=+Math.max(lv.s&&lv.s[0]?lv.s[0].p:0,row.p*0.85).toFixed(4),tp=lv.r&&lv.r[1]?lv.r[1].p:lv.r&&lv.r[0]?lv.r[0].p:+(row.p*1.3).toFixed(3);
+ $("bft").textContent="I bought "+t;$("bb").value=row.p;$("bs").value=sl;$("bt").value=tp;$("bq").value="";$("bmsg").textContent="Stop loss is the first support, but never more than 15% below your price. Take profit is the second resistance. Change them if you like.";
+ $("bf").style.display="";$("bf").scrollIntoView({behavior:"smooth",block:"center"})}
+function renderHolds(){var open=HL.filter(function(h){return !h.sold}),M={};((D&&D.held)||[]).forEach(function(x){M[x.t]=x});
+ $("hsum").textContent="Holdings ("+open.length+")";
+ $("hbody").innerHTML=open.length?open.map(function(h){var m=M[h.t],v=m?(m.p-h.bp)/h.bp*100:null,lv=m&&m.lv,note="";
+  if(m){if(h.tp&&m.p>=h.tp)note="Take profit reached, consider selling";else if(h.sp&&m.p<=h.sp)note="Stop reached, consider selling"}
+  return '<div class="card" style="margin:8px 0"><div class="top"><span class="tk">'+esc(h.t)+'</span><span class="badge y">Holding</span></div>'+
+  '<div class="ln"><b>Bought:</b> '+h.q+' shares at $'+h.bp+' on '+esc(h.bd||"")+'</div>'+
+  '<div class="ln"><b>Stop loss:</b> $'+h.sp+' · <b>Take profit:</b> $'+h.tp+'</div>'+
+  (m?'<div class="ln"><b>Price:</b> $'+m.p+' <span class="mut">('+(m.chg>=0?"+":"")+m.chg+'% today, '+m.rvol+'x volume)</span></div>'+
+   '<div class="ln"><b>Profit or loss:</b> <span class="'+(v>=0?"g":"r")+'">'+(v>=0?"+":"")+v.toFixed(1)+'%</span> ('+((m.p-h.bp)*h.q<0?"-":"+")+'$'+Math.abs((m.p-h.bp)*h.q).toFixed(2)+')</div>'+(note?'<div class="ln"><b>Note:</b> '+note+'</div>':"")
+   :'<div class="ln"><b>Price:</b> <span class="mut">Appears after the next momentum run.</span></div>')+
+  (lv?'<div class="ln"><b>Needs to hold:</b> '+(lv.s&&lv.s[0]?pf(lv.s[0].p)+' <span class="mut">('+esc(lv.s[0].why)+')</span>':"No support found")+'</div>'+
+   '<div class="ln"><b>Next resistance:</b> '+(lv.r&&lv.r[0]?pf(lv.r[0].p)+(lv.up!=null?' <span class="mut">(+'+lv.up+'% away)</span>':""):"None found")+'</div>'+
+   '<div class="ln"><b>Guess:</b> <span class="'+(BC[lv.bias]||"")+'">'+esc(lv.bias)+'</span> <span class="mut">(a rule-based estimate)</span></div>'+
+   '<div class="ln mut">'+esc(h.t)+" - "+esc(lv.note)+'</div>':"")+
+  '<div class="acts" style="margin-top:8px"><button class="hrm" data-t="'+esc(h.t)+'">Remove</button></div></div>'}).join("")+(D&&D.asof?'<div class="mut">Estimates updated: '+tm(D.asof)+'</div>':""):'<div class="mut">Nothing here yet. Tap I bought this on a stock below.</div>'}
 function render(){
  if(!D){return}
  $("st").innerHTML="<b>Updated:</b> "+tm(D.asof)+"<br><b>Session:</b> "+(SN[D.session]||D.session)+"<br><b>Stocks flagged:</b> "+D.count;
@@ -81,7 +126,7 @@ function render(){
   '<details class="dsec"><summary>More details</summary>'+lvMore(r)+'<div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+'</div>'+
   '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
   '<div class="ln"><b>Money traded:</b> $'+num(r.dollar)+'</div>'+
-  '<div class="ln"><b>First flagged:</b> '+tm(r.first)+' at $'+r.first_p+' as '+esc(r.first_stage)+'</div></details></div>'}).join(""):'<div class="card mut">Nothing matches the filters right now.</div>';
+  '<div class="ln"><b>First flagged:</b> '+tm(r.first)+' at $'+r.first_p+' as '+esc(r.first_stage)+'</div></details><div class="acts" style="margin-top:8px"><button class="bb" data-k="m" data-t="'+esc(r.t)+'">I bought this</button></div></div>'}).join(""):'<div class="card mut">Nothing matches the filters right now.</div>';
  var s=D.stats||{n:0,pending:0};
  $("tr").innerHTML=s.n?("<b>Checked flags:</b> "+s.n+"<br><b>Waiting for results:</b> "+s.pending+"<br><b>Continued:</b> traded 20% above the flag price, same day or next day<br><b>Faded:</b> next day close 10% or more below the flag price"):"No results yet. Results appear one day after a stock is flagged, and the numbers only mean something after a few hundred flags.";
  var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
@@ -103,17 +148,25 @@ function renderBase(){
   '<div class="ln"><b>Volume build:</b> '+r.ratio+'x the earlier days</div>'+
   '<div class="ln"><b>10-day price range:</b> '+r.rng+'%</div>'+
   '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
+  lvHtml(r)+
   (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
-  '<details class="dsec"><summary>More details</summary><div class="ln"><b>First flagged:</b> '+esc(r.first_day)+' at $'+r.first_p+'</div>'+
+  '<details class="dsec"><summary>More details</summary>'+lvMore(r)+'<div class="ln"><b>First flagged:</b> '+esc(r.first_day)+' at $'+r.first_p+'</div>'+
   '<div class="ln"><b>10-day price change:</b> '+(r.chg10>0?"+":"")+r.chg10+'%</div>'+
   '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares":"Unknown")+'</div>'+
-  '<div class="ln"><b>Average money traded per day:</b> $'+num(r.dollar)+'</div></details></div>'}).join(""):'<div class="card mut">Nothing matches the filter.</div>');
+  '<div class="ln"><b>Average money traded per day:</b> $'+num(r.dollar)+'</div></details><div class="acts" style="margin-top:8px"><button class="bb" data-k="b" data-t="'+esc(r.t)+'">I bought this</button></div></div>'}).join(""):'<div class="card mut">Nothing matches the filter.</div>');
  var s=B.stats||{n:0,pending:0},t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median day-10 close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+x.med0+"%</td></tr>"}).join("")+"</table>":""};
- $("trb").innerHTML="<h2>Quiet base</h2>"+(s.n?"<div class=\"mut\"><b>Checked flags:</b> "+s.n+" · <b>Waiting:</b> "+s.pending+"<br><b>Continued:</b> reached 20% above the flag price within 10 trading days<br><b>Faded:</b> day-10 close 10% or more below it</div>"+t("By score",s.by_score)+t("By volume build",s.by_ratio):"<div class=\"mut\">No results yet. Each flag is checked 10 trading days later.</div>")}
+ $("trb").innerHTML="<h2>Quiet base</h2>"+(s.n?(function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""})(s.by_bias)+"<div class=\"mut\"><b>Checked flags:</b> "+s.n+" · <b>Waiting:</b> "+s.pending+"<br><b>Continued:</b> reached 20% above the flag price within 10 trading days<br><b>Faded:</b> day-10 close 10% or more below it</div>"+t("By score",s.by_score)+t("By volume build",s.by_ratio):"<div class=\"mut\">No results yet. Each flag is checked 10 trading days later.</div>")}
 function setView(v){VIEW=v;$("v1").className=v===1?"pri":"";$("v2").className=v===2?"pri":"";$("list").style.display=v===1?"":"none";$("mvf").style.display=v===1?"":"none";$("blist").style.display=v===2?"":"none";renderBase()}
 async function loadBase(){try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/base.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});if(r.ok){B=await r.json();renderBase()}}catch(e){}}
-var _l0=load;load=async function(){await _l0();await loadBase()};
-$("v1").onclick=function(){setView(1)};$("v2").onclick=function(){setView(2)};
+var _l0=load;load=async function(){await _l0();await loadBase();await loadHolds()};
+$("v1").onclick=function(){setView(1)};
+document.addEventListener("click",function(e){var t=e.target;if(t&&t.className==="bb")openBuy(t.getAttribute("data-t"),t.getAttribute("data-k"));
+ if(t&&t.className==="hrm"){var tk=t.getAttribute("data-t");if(confirm("Remove "+tk+" from these holdings? Your trade journal is not changed."))mutate(function(l){return l.filter(function(x){return x.t!==tk})},"Remove "+tk).then(renderHolds).catch(function(er){alert("Could not save (error "+er+")")})}});
+$("bcancel").onclick=function(){$("bf").style.display="none"};
+$("bsave").onclick=async function(){if(!BUY)return;var q=+$("bq").value,bp=+$("bb").value,sp=+$("bs").value,tp=+$("bt").value;
+ if(!(q>0)||!(bp>0)){$("bmsg").textContent="Enter the number of shares and your buy price.";return}
+ $("bmsg").textContent="Saving…";var e0={t:BUY.t,bp:bp,q:q,sp:sp||0,tp:tp||0,bd:today0(),src:BUY.k==="b"?"base":"momentum"};
+ try{await mutate(function(l){return l.filter(function(x){return x.t!==e0.t||x.sold}).concat([e0])},"Bought "+e0.t);$("bf").style.display="none";renderHolds();$("hd").open=true}catch(er){$("bmsg").textContent="Could not save (error "+er+"). Check the token has Contents read and write on the private repo."}};$("v2").onclick=function(){setView(2)};
 $("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
 </script>
 </body>
