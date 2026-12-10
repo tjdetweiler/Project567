@@ -43,7 +43,7 @@ body.locked #app{display:none}
 
 
 <details class="card steps"><summary style="font-weight:600;cursor:pointer">How this page works</summary>
-<p><strong>1. Add a trade:</strong> When you buy, enter the ticker, buy price and stop loss. If the stock is in today’s scan, its score and decision are filled in for you.</p>
+<p><strong>1. Add a trade:</strong> When you buy, enter the ticker, buy price and stop loss. If the stock is in today’s scan, its score and decision are filled in for you. If the stock was also flagged by Momentum Watch or the quiet base in the last 10 days (and sync is set up), the flag is linked to the trade automatically and results are split by its guess under More statistics. Older trades are not changed.</p>
 <p><strong>2. Close the trade:</strong> When you sell, open the trade below, enter the sell price and tap Close trade.</p>
 <p><strong>3. Sync to your private repo (set up once):</strong> Under Private repo sync, open Token and repo settings and enter your data repo and a token. After that, every change is saved to <strong>trades.json</strong> in the private repo automatically. Without sync, trades stay only in this browser.</p>
 <p><strong>4. What the model does with it:</strong> The weekly job reads trades.json and writes your realized results by score into the private repo’s report.json. The Predictability box on this page shows the same numbers right away.</p>
@@ -184,7 +184,11 @@ function stats(){var c=T.filter(closed),o=T.length-c.length;
   cr!=null&&cr>=0.3?'<strong class="g">Verdict:</strong> Higher-scored trades did better so far, which is encouraging.':
   cr!=null&&cr<=-0.1?'<strong class="r">Verdict:</strong> Higher-scored trades did worse so far. The score is not helping yet.':
   '<strong class="y">Verdict:</strong> No clear link between score and results yet.';
- $("stats").innerHTML=h+'<div style="margin-top:10px">'+v+'</div><details class="dsec"><summary><strong>More statistics</strong></summary>'+more+'<div style="margin-top:8px">'+h2+'</div></details>'}
+ var fl=c.filter(function(t){return t.flag}),h3="";
+ if(fl.length){h3='<div style="margin-top:8px"><strong>Results by flag guess (momentum and quiet base trades):</strong>';
+  var gb={};fl.forEach(function(t){var k=t.flag.bias||"No guess";(gb[k]=gb[k]||[]).push(t)});
+  Object.keys(gb).sort().forEach(function(k){var g=gb[k];h3+="<br><strong>"+esc(k)+":</strong> "+g.length+(g.length===1?" trade":" trades")+", win rate "+(g.filter(function(t){return ret(t)>0}).length/g.length*100).toFixed(0)+"%, average return "+pc(mean(g.map(ret)))});h3+="</div>"}
+ $("stats").innerHTML=h+'<div style="margin-top:10px">'+v+'</div><details class="dsec"><summary><strong>More statistics</strong></summary>'+more+'<div style="margin-top:8px">'+h2+'</div>'+h3+'</details>'}
 
 function editForm(t){return'<div class="stack" style="margin-top:8px"><div><label>Shares</label><input type="number" inputmode="numeric" data-e="q" value="'+(t.q||"")+'"></div><div><label>Buy price $</label><input type="number" step="0.001" inputmode="decimal" data-e="bp" value="'+t.bp+'"></div><div><label>Stop loss $</label><input type="number" step="0.001" inputmode="decimal" data-e="stop" value="'+(t.stop||"")+'"></div><div><label>Sell price $ (empty if still open)</label><input type="number" step="0.001" inputmode="decimal" data-e="sell" value="'+(t.sell||"")+'"></div><div><label>Sell date</label><input type="date" data-e="sd" value="'+(t.sd||today())+'"></div></div><div class="acts"><button class="pri" data-save="'+t.id+'">Save changes</button><button data-cancel="1">Cancel</button></div>'}
 function render(){stats();
@@ -195,7 +199,7 @@ function render(){stats();
   (t.stop?"<br><strong>Stop loss:</strong> "+px(t.stop):"")+
   (cl?"<br><strong>Sold:</strong> "+px(t.sell)+" on "+esc(t.sd||"?")+"<br><strong>Result:</strong> "+pc(rr)+(t.q?" ("+((t.sell-t.bp)*t.q>=0?"+":"-")+"$"+Math.abs((t.sell-t.bp)*t.q).toFixed(2)+")":"")+(rm!=null?"<br><strong>R multiple:</strong> "+rm.toFixed(2):""):"")+
   '<details class="dsec"><summary>More details</summary><strong>Screener at entry:</strong> '+(t.score!=null?"Score "+t.score:"No score")+(t.decision?", "+esc(t.decision):"")+(t.est50!=null?", model chance of +50%: "+(t.est50*100).toFixed(1)+"%":"")+
-  (t.note?"<br><strong>Notes:</strong> "+esc(t.note):"")+"</details></div>"+
+  (t.flag?"<br><strong>Flag at entry:</strong> "+flagTxt(t.flag)+(t.flag.bonus!=null?", continuation "+(t.flag.bonus>0?"+":"")+t.flag.bonus:""):"")+(t.note?"<br><strong>Notes:</strong> "+esc(t.note):"")+"</details></div>"+
   (EDIT===t.id?editForm(t):cl?"":'<div class="stack" style="margin-top:8px"><div><label>Sell price $</label><input type="number" step="0.001" inputmode="decimal" data-sp="'+t.id+'"></div><div><label>Sell date</label><input type="date" data-sd="'+t.id+'" value="'+today()+'"></div></div><div class="acts"><button class="pri" data-close="'+t.id+'">Close trade</button><button data-edit="'+t.id+'">Edit</button><button data-del="'+t.id+'">Delete</button></div>')+
   (cl&&EDIT!==t.id?'<div class="acts"><button data-edit="'+t.id+'">Edit</button><button data-del="'+t.id+'">Delete</button></div>':"")+"</div>"});
  $("list").innerHTML=o;
@@ -209,17 +213,40 @@ function render(){stats();
  Array.prototype.forEach.call($("list").querySelectorAll("[data-close]"),function(b){b.onclick=function(){var id=b.getAttribute("data-close"),p=parseFloat($("list").querySelector('[data-sp="'+id+'"]').value),d=$("list").querySelector('[data-sd="'+id+'"]').value;
   if(!(p>0))return;T.forEach(function(t){if(t.id===id){t.sell=p;t.sd=d}});sv();render()}})}
 
+var FC={at:0,m:null,mlog:null,blog:null};
+async function rawGet(name){var r=await fetch("https://api.github.com/repos/"+C.repo+"/contents/"+name+"?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+C.token,"Accept":"application/vnd.github.raw+json"}});
+ if(!r.ok)return null;try{return await r.json()}catch(e){return null}}
+async function flagFor(t,bd){
+ if(!C.repo||!C.token||!t)return null;
+ if(Date.now()-FC.at>60000){var a=await Promise.all([rawGet("momentum_state.json"),rawGet("momentum_log.json"),rawGet("base_log.json")]);FC={at:Date.now(),m:a[0],mlog:a[1],blog:a[2]}}
+ var ref=bd||today(),lo=new Date(ref+"T00:00:00");lo.setDate(lo.getDate()-10);lo=lo.getFullYear()+"-"+pad(lo.getMonth()+1)+"-"+pad(lo.getDate());
+ var c=[];
+ if(FC.m&&FC.m.seen&&FC.m.seen[t]&&FC.m.day)c.push(Object.assign({src:"momentum",day:FC.m.day,t:t},FC.m.seen[t]));
+ (Array.isArray(FC.mlog)?FC.mlog:[]).forEach(function(e){if(e.t===t)c.push(Object.assign({src:"momentum"},e))});
+ (Array.isArray(FC.blog)?FC.blog:[]).forEach(function(e){if(e.t===t)c.push(Object.assign({src:"base"},e))});
+ c=c.filter(function(e){return e.day&&e.day>=lo&&e.day<=ref});
+ if(!c.length)return null;
+ c.sort(function(x,y){return y.day.localeCompare(x.day)||(x.src==="momentum"?-1:1)});
+ var e=c[0],cc=e.c||{};
+ return{src:e.src,day:e.day,p:e.p,score:e.score,stage:e.stage||null,bias:e.bias||null,s1:e.s1||null,r1:e.r1||null,raw:e.raw!=null?e.raw:null,bonus:cc.bonus!=null?cc.bonus:null}}
+function flagTxt(f){return f?(f.src==="base"?"Quiet base":"Momentum")+" flag on "+esc(f.day)+" at "+px(f.p)+", score "+f.score+(f.stage?", "+esc(f.stage):"")+(f.bias?", guess: "+esc(f.bias):""):""}
 function lookup(){var t=$("t").value.trim().toUpperCase(),s=(D.stocks||[]).filter(function(x){return x.t===t})[0];
- if(!t||!s){$("snap").innerHTML=t&&D.stocks.length?"<strong>Screener today:</strong> This ticker is not in the latest scan.":"";return}
- $("snap").innerHTML="<strong>Screener today:</strong> Score "+s.score+", "+esc(s.decision)+(s.est&&s.est.p50!=null?", model chance of +50%: "+(s.est.p50*100).toFixed(1)+"%":"");
- if(!$("sc").value)$("sc").value=s.score;if(!$("dc").value)$("dc").value=s.decision}
+ var base=!t?"":s?"<strong>Screener today:</strong> Score "+s.score+", "+esc(s.decision)+(s.est&&s.est.p50!=null?", model chance of +50%: "+(s.est.p50*100).toFixed(1)+"%":""):D.stocks.length?"<strong>Screener today:</strong> This ticker is not in the latest scan.":"";
+ $("snap").innerHTML=base;
+ if(s){if(!$("sc").value)$("sc").value=s.score;if(!$("dc").value)$("dc").value=s.decision}
+ if(t&&C.repo&&C.token){var tk=t;flagFor(t,$("bd").value).then(function(f){if($("t").value.trim().toUpperCase()===tk&&f)$("snap").innerHTML=base+(base?"<br>":"")+"<strong>Will be linked:</strong> "+flagTxt(f)}).catch(function(){})}}
 $("t").oninput=lookup;
-$("add").onclick=function(){var t=$("t").value.trim().toUpperCase(),bp=num("bp");
+var ADDING=false;
+$("add").onclick=async function(){if(ADDING)return;var t=$("t").value.trim().toUpperCase(),bp=num("bp");
  if(!t||!(bp>0)){$("msg").textContent="Enter a ticker and a buy price.";return}
- var s=(D.stocks||[]).filter(function(x){return x.t===t})[0],sl=num("sl");
- T.push({id:String(Date.now())+Math.floor(Math.random()*1000),t:t,bd:$("bd").value||today(),bp:bp,q:num("q")||0,stop:num("sp")||0,sell:sl>0?sl:0,sd:sl>0?($("sd").value||today()):"",
-  score:num("sc"),decision:$("dc").value,est50:s&&s.est&&s.est.p50!=null?s.est.p50:null,note:$("nt").value.trim()});
- sv();["t","bp","q","sp","sl","sc","nt"].forEach(function(i){$(i).value=""});$("dc").value="";$("snap").innerHTML="";$("msg").textContent="Trade added.";render()};
+ ADDING=true;$("add").disabled=true;
+ var s=(D.stocks||[]).filter(function(x){return x.t===t})[0],sl=num("sl"),
+ row={id:String(Date.now())+Math.floor(Math.random()*1000),t:t,bd:$("bd").value||today(),bp:bp,q:num("q")||0,stop:num("sp")||0,sell:sl>0?sl:0,sd:sl>0?($("sd").value||today()):"",
+  score:num("sc"),decision:$("dc").value,est50:s&&s.est&&s.est.p50!=null?s.est.p50:null,note:$("nt").value.trim()};
+ ["t","bp","q","sp","sl","sc","nt"].forEach(function(i){$(i).value=""});$("dc").value="";$("snap").innerHTML="";
+ try{var f=await Promise.race([flagFor(t,row.bd),new Promise(function(r){setTimeout(function(){r(null)},4000)})]);if(f)row.flag=f}catch(e){}
+ T.push(row);sv();$("msg").textContent="Trade added"+(row.flag?" and linked to its "+(row.flag.src==="base"?"quiet base":"momentum")+" flag.":".");render();
+ ADDING=false;$("add").disabled=false};
 $("exp").onclick=function(){$("io").value=JSON.stringify(T,null,1);$("iomsg").textContent=T.length+" trades ready to copy."};
 $("cp").onclick=function(){$("io").value=JSON.stringify(T,null,1);var ok=false;try{$("io").select();ok=document.execCommand("copy")}catch(e){}
  if(!ok&&navigator.clipboard){navigator.clipboard.writeText($("io").value);ok=true}$("iomsg").textContent=ok?"Copied.":"Select the text and copy it by hand."};

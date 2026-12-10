@@ -44,7 +44,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Early:</b> Up 5% to 40% on at least 3x normal volume. The move may be starting. These are what the statistics below test.</div>
 <div class="ln"><b>Building:</b> Volume is 5x or more but the price has barely moved. The earliest sign, and the least certain.</div>
 <div class="ln"><b>Running:</b> Up 40% to 150%. Already moving; entering now means paying up.</div>
-<div class="ln"><b>Extended:</b> Up more than 150%. Late. Highest risk of a sharp fall, so the score is capped at 50.</div>
+<div class="ln"><b>Extended:</b> Up more than 150%. Late. Highest risk of a sharp fall, so the score is capped at 50. The cap moves up (to 100) only if the stock keeps making new highs, stays near the high and volume keeps flowing, and down (to 30) if it fades. It needs about an hour of readings first.</div>
 <div class="ln"><b>Relative volume:</b> Today's volume divided by the usual volume. Higher is stronger.</div>
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
 <div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
@@ -117,6 +117,7 @@ function render(){
  $("list").innerHTML=rows.length?rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
   return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span></div>'+
   '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span></div>'+
+  (r.cont?'<div class="ln"><b>Continuation:</b> '+(r.cont.bonus>0?"+":"")+r.cont.bonus+' on the cap of 50'+(r.cont.notes.length?' ('+esc(r.cont.notes.join(", "))+')':' (not enough readings yet)')+'</div>':"")+
   '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
   '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
   '<div class="ln"><b>Since flagged:</b> <span class="'+(r.since>0?"g":r.since<0?"r":"")+'">'+(r.since>0?"+":"")+r.since+'%</span></div>'+
