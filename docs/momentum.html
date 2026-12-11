@@ -44,6 +44,8 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Early:</b> Up 5% to 40% on at least 3x normal volume. The move may be starting. These are what the statistics below test.</div>
 <div class="ln"><b>Building:</b> Volume is 5x or more but the price has barely moved. The earliest sign, and the least certain.</div>
 <div class="ln"><b>Running:</b> Up 40% to 150%. Already moving; entering now means paying up.</div>
+<div class="ln"><b>Level break:</b> The page watches the first resistance above the price. When the price moves 0.5% above it, the stock shows a Broke level badge. If volume is holding (the latest 3 readings are at least 80% of the earlier pace), you also get a push alert, at most 2 per stock per day, never for Extended stocks or stocks that already ran 150%+. A break needs 4 readings (about an hour) before volume can be judged.</div>
+<div class="ln"><b>Premarket:</b> From 4 premarket readings: total volume, price range, and whether volume was steady. Steady and tight (range 6% or less) adds a point to the guess.</div>
 <div class="ln"><b>Extended:</b> Up more than 150%. Late. Highest risk of a sharp fall, so the score is capped at 50. The same cap applies to a stock that already peaked at 150%+ today, or ran 150%+ in the days before, even if it now trades below 150%. A big drop from the day's high lowers the cap further. The cap moves up (to 100) only if the stock keeps making new highs, stays near the high and volume keeps flowing, and down (to 30) if it fades. It needs about an hour of readings first.</div>
 <div class="ln"><b>Relative volume:</b> Today's volume divided by the usual volume. Higher is stronger.</div>
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
@@ -123,8 +125,10 @@ function render(){
  $("st").innerHTML="<b>Updated:</b> "+tm(D.asof)+"<br><b>Session:</b> "+(SN[D.session]||D.session)+"<br><b>Stocks flagged:</b> "+D.count;
  var fs=$("fs").value,fm=+$("fm").value,rows=D.rows.filter(function(r){return(fs==="all"||r.stage===fs)&&r.score>=fm&&($("fq").value==="all"||r.sq)});
  $("list").innerHTML=rows.length?rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
-  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span></div>'+
+  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span>'+(r.brk?'<span class="badge '+(r.brk.ok===false?"y":"g")+'">Broke level</span>':"")+'</div>'+
   '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span></div>'+
+  (r.brk?'<div class="ln"><b>Level break:</b> Broke $'+r.brk.lvl+' at '+tm(r.brk.ts)+' <span class="mut">('+(r.brk.ok===true?"volume held":r.brk.ok===false?"volume fading, a weaker break":"volume not confirmed yet")+')</span></div>':"")+
+  (r.pre?'<div class="ln"><b>Premarket:</b> '+(r.pre.vol/1e6>=1?(r.pre.vol/1e6).toFixed(1)+"M":Math.round(r.pre.vol/1e3)+"K")+' shares, '+(r.pre.steady?"steady volume":"uneven volume")+', '+r.pre.rng+'% price range'+(r.pre.steady&&r.pre.side?' <span class="g">(steady and tight)</span>':"")+'</div>':"")+
   (r.post?'<div class="ln"><b>Earlier spike:</b> '+esc(r.post)+(r.off>=5?' and now '+r.off+'% below the day\'s high':"")+'. Capped at 50 unless it keeps breaking higher.</div>':"")+(r.cont?'<div class="ln"><b>Continuation:</b> '+(r.cont.bonus>0?"+":"")+r.cont.bonus+' on the cap of 50'+(r.cont.notes.length?' ('+esc(r.cont.notes.join(", "))+')':' (not enough readings yet)')+'</div>':"")+
   '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
   '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
@@ -140,7 +144,7 @@ function render(){
  $("tr").innerHTML=s.n?("<b>Checked flags:</b> "+s.n+"<br><b>Waiting for results:</b> "+s.pending+"<br><b>Continued:</b> traded 20% above the flag price, same day or next day<br><b>Faded:</b> next day close 10% or more below the flag price"):"No results yet. Results appear one day after a stock is flagged, and the numbers only mean something after a few hundred flags.";
  var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
  var tb=function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""};
- $("trt").innerHTML=s.n?tb(s.by_bias)+t("By lean points",s.by_lean)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+ $("trt").innerHTML=s.n?tb(s.by_bias)+t("By lean points",s.by_lean)+t("By level break",s.by_brk)+t("By premarket volume",s.by_pre)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
 async function load(){
  if(!SYNC.repo||!SYNC.token){$("st").innerHTML="<b>Not connected:</b> Open the Trade journal, save your repo and token under Private repo sync, then come back here.";return}
  $("st").textContent="Loading…";
