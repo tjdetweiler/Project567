@@ -99,15 +99,20 @@ def score_row(chg, rvol, turn, flt, dollar, cap=50):
 # ---------- data ----------
 def fetch_universe(sess, names=None):
     import requests
-    cols = ["name", "close", "change", "volume", "relative_volume_10d_calc", "average_volume_10d_calc", "float_shares_outstanding",
-            "market_cap_basic", "premarket_change", "premarket_volume", "postmarket_change", "postmarket_volume"]
-    body = {"markets": ["america"], "symbols": {"query": {"types": []}, "tickers": []}, "options": {"lang": "en"}, "columns": cols,
-            "filter": ([{"left": "name", "operation": "in_range", "right": list(names)}] if names else
-                       [{"left": "close", "operation": "in_range", "right": [M_MIN_PRICE, M_MAX_PRICE]},
-                        {"left": "exchange", "operation": "in_range", "right": ["NASDAQ", "NYSE", "AMEX"]}]),
-            "sort": {"sortBy": "relative_volume_10d_calc", "sortOrder": "desc"}, "range": [0, (len(names) + 10) if names else 400]}
-    r = requests.post("https://scanner.tradingview.com/america/scan", json=body, timeout=60,
-                      headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
+    base_cols = ["name", "close", "change", "volume", "relative_volume_10d_calc", "average_volume_10d_calc", "float_shares_outstanding",
+                 "market_cap_basic", "premarket_change", "premarket_volume", "postmarket_change", "postmarket_volume"]
+    for with_week in (True, False):                      # Perf.W (1-week performance) is optional: if the scanner refuses it, retry without
+        cols = base_cols + (["Perf.W"] if with_week else [])
+        body = {"markets": ["america"], "symbols": {"query": {"types": []}, "tickers": []}, "options": {"lang": "en"}, "columns": cols,
+                "filter": ([{"left": "name", "operation": "in_range", "right": list(names)}] if names else
+                           [{"left": "close", "operation": "in_range", "right": [M_MIN_PRICE, M_MAX_PRICE]},
+                            {"left": "exchange", "operation": "in_range", "right": ["NASDAQ", "NYSE", "AMEX"]}]),
+                "sort": {"sortBy": "relative_volume_10d_calc", "sortOrder": "desc"}, "range": [0, (len(names) + 10) if names else 400]}
+        r = requests.post("https://scanner.tradingview.com/america/scan", json=body, timeout=60,
+                          headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"})
+        if r.ok or not with_week:
+            break
+        print("Perf.W refused, retrying without it:", r.status_code)
     r.raise_for_status()
     rows = []
     for x in r.json().get("data", []):
@@ -131,7 +136,7 @@ def fetch_universe(sess, names=None):
         if sess in ("pre", "post") and avg:       # the scanner's relative volume is for the regular session, so work it out from this session's volume
             rvol = (vol or 0) / avg
         rows.append({"t": t, "p": price, "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
-                     "flt": d.get("float_shares_outstanding"), "mc": d.get("market_cap_basic"), "avg": avg})
+                     "flt": d.get("float_shares_outstanding"), "mc": d.get("market_cap_basic"), "avg": avg, "wk": d.get("Perf.W")})
     return rows
 
 
@@ -148,7 +153,7 @@ def evaluate(rows, sess):
             continue
         out.append({"t": r["t"], "p": round(r["p"], 4), "chg": round(r["chg"], 1), "rvol": round(r["rvol"], 1), "vol": int(r["vol"]),
                     "dollar": int(dollar), "flt": r.get("flt"), "turn": round(turn, 0) if turn is not None else None, "mc": r.get("mc"),
-                    "score": sc, "stage": st})
+                    "score": sc, "stage": st, "wk": r.get("wk")})
     out.sort(key=lambda x: -x["score"])
     return out
 
@@ -210,15 +215,38 @@ def continuation(hist, sess):
     return max(-20, min(50, bonus)), notes
 
 
-def apply_continuation(rows, hist, sess):
-    """Extended stocks: score = min(uncapped score, 50 + bonus). Re-sorts. Other stages are untouched."""
+def apply_continuation(rows, hist, sess, peaks=None):
+    """Sets pk (day's peak change), off (drop from the day's high), prior (run before today) and flow (continuation reading) on every row.
+    Extended stocks, and stocks that already ran 150%+ earlier (today's peak, or the days before today), are capped at 50 plus the continuation bonus.
+    Re-sorts."""
     for r in rows:
-        if r["stage"] != "Extended":
-            continue
-        raw, _ = score_row(r["chg"], r["rvol"], r["turn"], r.get("flt"), r["dollar"], cap=100)
+        pk = (peaks or {}).get(r["t"]) or {}
+        pkc, hp = max(pk.get("chg", r["chg"]), r["chg"]), max(pk.get("p", r["p"]), r["p"])
+        r["pk"] = round(pkc, 1)
+        r["off"] = round((hp - r["p"]) / hp * 100, 1) if hp else 0.0
+        wk = r.get("wk")
+        prior = ((1 + wk / 100) / (1 + r["chg"] / 100) - 1) * 100 if wk is not None and r["chg"] > -90 else None
+        r["prior"] = round(prior) if prior is not None else None
         bonus, notes = continuation(hist.get(r["t"]), sess)
-        r["score"] = round(min(raw, 50 + bonus))
-        r["cont"] = {"bonus": bonus, "notes": notes, "raw": raw}
+        r["flow"] = bonus if notes else None
+        why = None
+        if r["stage"] != "Extended":
+            if pkc >= 150:
+                why = f"peaked at +{pkc:.0f}% today"
+            elif prior is not None and prior >= 150:
+                why = f"was already up {prior:.0f}% before today"
+        if r["stage"] != "Extended" and not why:
+            continue
+        if why:
+            r["post"] = why
+        dd, dnote = 0, []
+        if pkc >= 100 and r["off"] >= 10:                      # a big drop from the day's high after a big run
+            dd = -15 if r["off"] >= 35 else -10 if r["off"] >= 20 else -5
+            dnote = [f"{r['off']:.0f}% below today's high"]
+        total = max(-20, min(50, bonus + dd))
+        raw, _ = score_row(r["chg"], r["rvol"], r["turn"], r.get("flt"), r["dollar"], cap=100)
+        r["score"] = round(min(raw, 50 + total))
+        r["cont"] = {"bonus": total, "notes": notes + dnote, "raw": raw}
     rows.sort(key=lambda x: -x["score"])
 
 
@@ -239,7 +267,8 @@ def roll_day(state, today):
         log.append({"t": t, "day": state["day"], "ts": s["ts"], "p": s["p"], "chg": s["chg"], "rvol": s["rvol"], "turn": s.get("turn"),
                     "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess"),
                     "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias"),
-                    "raw": s.get("raw"), "c": s.get("c")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
+                    "raw": s.get("raw"), "c": s.get("c"), "lean": s.get("lean"), "own": s.get("own"), "prior": s.get("prior"),
+                    "pk": (s.get("c") or {}).get("pk")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
 
@@ -263,9 +292,9 @@ def send_alerts(alerts):
 def summarize(log):
     """Win rates by stage and by relative volume, from events that already have an outcome."""
     done = [e for e in log if e.get("out")]
-    def grp(keyf):
+    def grp(keyf, src=None):
         g = {}
-        for e in done:
+        for e in (done if src is None else src):
             g.setdefault(keyf(e), []).append(e)
         res = []
         for k, v in g.items():
@@ -284,7 +313,182 @@ def summarize(log):
                        "r1": pct([x["out"]["r1_hit"] for x in v if "r1_hit" in x["out"]]),
                        "s1": pct([x["out"]["s1_held"] for x in v if "s1_held" in x["out"]])} for k, v in bg.items()], key=lambda z: z["k"])
     return {"n": len(done), "pending": len(log) - len(done), "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
-            "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias}
+            "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias,
+            "by_lean": grp(lambda e: "3 and above" if e["lean"] >= 3 else "1 to 3" if e["lean"] >= 1 else "-2 to 1" if e["lean"] > -2 else "below -2",
+                           [e for e in done if e.get("lean") is not None])}
+
+
+# ---------- who holds the stock, and a better guess ----------
+OWN_FILE, OWN_TTL = "ownership.json", 14
+
+
+def parse_own(info):
+    """Yahoo ownership fields -> percentages. Retail is only an estimate: what is left after insiders and institutions."""
+    info = info or {}
+    def pct(k):
+        v = info.get(k)
+        return round(v * 100, 1) if isinstance(v, (int, float)) and v == v else None
+    ins, inst, short = pct("heldPercentInsiders"), pct("heldPercentInstitutions"), pct("shortPercentOfFloat")
+    flt, out = info.get("floatShares"), info.get("sharesOutstanding")
+    fr = round(flt / out * 100) if flt and out else None
+    if ins is None and inst is None and short is None and fr is None:
+        return None
+    ret = round(max(0.0, 100 - ins - inst), 1) if ins is not None and inst is not None else None
+    return {"ins": ins, "inst": inst, "ret": ret, "short": short, "fr": fr}
+
+
+def get_own(tickers, today, max_new=12, budget=45):
+    """Ownership for each ticker, cached for 14 days in ownership.json (2 days after a miss). Looks up at most max_new new ones per run."""
+    import time
+    path = os.path.join(DATA, OWN_FILE)
+    cache = load(path, {}) or {}
+    d0 = dt.date.fromisoformat(today)
+    def stale(e):
+        try:
+            return (d0 - dt.date.fromisoformat(e["d"])).days >= (2 if e.get("none") else OWN_TTL)
+        except Exception:
+            return True
+    todo = [t for t in dict.fromkeys(tickers) if t not in cache or stale(cache[t])][:max_new]
+    if todo:
+        try:
+            import yfinance as yf
+        except Exception as ex:
+            print("ownership skipped:", ex)
+            todo = []
+        t0 = time.monotonic()
+        for t in todo:
+            if time.monotonic() - t0 > budget:
+                break
+            try:
+                o = parse_own(yf.Ticker(t).info)
+            except Exception:
+                o = None
+            cache[t] = dict(o, d=today) if o else {"d": today, "none": True}
+        save(path, cache)
+    return {t: {k: v for k, v in cache[t].items() if k != "d"} for t in tickers if t in cache and not cache[t].get("none")}
+
+
+def held_tickers():
+    hd = (load(os.path.join(DATA, "momentum_holds.json"), {}) or {}).get("holdings", [])
+    return sorted({h["t"] for h in hd if h.get("t") and not h.get("sold")})
+
+
+def own_points(o, hot=False):
+    """Heuristic points from who holds the stock. These are my assumptions, not proven rules: the Track record decides."""
+    pts, why = 0.0, []
+    if not o:
+        return pts, why
+    ins, inst, ret, short, fr = o.get("ins"), o.get("inst"), o.get("ret"), o.get("short"), o.get("fr")
+    if short is not None and short >= 10:
+        p = 1.5 if short >= 30 else 1.0 if short >= 20 else 0.5
+        pts += p
+        why.append([f"short interest {short:.0f}% of float (squeeze fuel)", p])
+    if inst is not None and inst >= 15:
+        pts += 0.5
+        why.append([f"institutions hold {inst:.0f}% (steadier buyers)", 0.5])
+    if ins is not None and ins >= 30:
+        pts += 0.5
+        why.append([f"insiders hold {ins:.0f}% (tight supply)", 0.5])
+    if hot and ins is not None and inst is not None and ins + inst < 15:
+        pts -= 1.0
+        why.append([f"mostly retail-held (insiders and institutions only {ins + inst:.0f}%): hype can fade fast", -1.0])
+    if fr is not None and fr < 40:
+        pts += 0.5
+        why.append([f"only {fr}% of shares are free float", 0.5])
+    return pts, why
+
+
+def lean_mom(f):
+    """Rule-based guess for a flagged stock. Adds points for signs of continuation and subtracts for signs of a fade.
+    f: stage, chg, rvol, score, up, down, off, flow, post, own, sq. Returns (points, label, reasons)."""
+    pts, why = 0.0, []
+    def add(p, t):
+        nonlocal pts
+        pts += p
+        why.append([t, p])
+    st, chg = f.get("stage"), f.get("chg") or 0
+    stage_pts = {"Early": 2, "Building": 1, "Running": 0, "Extended": -3}.get(st, 0)
+    if stage_pts:
+        add(stage_pts, f"{st} stage")
+    if f.get("post"):
+        add(-2, "ran earlier: " + f["post"])
+    if st == "Running" and chg >= 100:
+        add(-1, "already up 100%+ today")
+    if (f.get("rvol") or 0) >= 20:
+        add(1, "relative volume 20x or more")
+    up, dn, off, fb = f.get("up"), f.get("down"), f.get("off"), f.get("flow")
+    if up is not None:
+        if up >= 20: add(1.5, f"{up:.0f}% room to the first resistance")
+        elif up >= 10: add(1, f"{up:.0f}% room to the first resistance")
+        elif up >= 5: add(0.5, f"{up:.0f}% room to the first resistance")
+        elif up < 3: add(-1, "resistance is right above the price")
+    if dn is not None and dn >= 30:
+        add(-1, f"first support is {dn:.0f}% below")
+    if off is not None:
+        if off <= 3: add(1, "at the day's high")
+        elif off <= 8: add(0.5, "near the day's high")
+        elif off >= 25: add(-2, f"{off:.0f}% below the day's high")
+        elif off >= 15: add(-1, f"{off:.0f}% below the day's high")
+    if fb is not None:
+        if fb >= 25: add(2, "keeps making highs with steady volume")
+        elif fb >= 10: add(1, "trend and volume holding")
+        elif fb <= -10: add(-1.5, "price and volume fading")
+    p, w = own_points(f.get("own"), hot=chg >= 40)
+    pts += p
+    why += w
+    if f.get("sq"):
+        add(1, "also on the squeeze list")
+    sc = f.get("score")
+    if sc is not None:
+        if sc >= 70: add(1, f"score {sc}")
+        elif sc >= 60: add(0.5, f"score {sc}")
+        elif sc < 45: add(-1, f"score only {sc}")
+    if pts >= 3:
+        label = "Leaning up"
+    elif pts <= -2:
+        label = "Fade risk" if (st == "Extended" or f.get("post") or chg >= 60) else "Leaning down"
+    else:
+        label = "50/50"
+    return round(pts, 1), label, why
+
+
+def lean_base(f):
+    """Same idea for a quiet base. f: score, ratio, rng, chg10, pos, up, down, own, sq."""
+    pts, why = 0.0, []
+    def add(p, t):
+        nonlocal pts
+        pts += p
+        why.append([t, p])
+    sc, ra, rng, c10, pos, up, dn = f.get("score"), f.get("ratio"), f.get("rng"), f.get("chg10"), f.get("pos"), f.get("up"), f.get("down")
+    if sc is not None:
+        if sc >= 65: add(1.5, f"base score {sc}")
+        elif sc >= 55: add(1, f"base score {sc}")
+        elif sc < 45: add(-0.5, f"base score only {sc}")
+    if ra is not None:
+        if ra >= 4: add(1.5, f"volume {ra:.1f}x the early days")
+        elif ra >= 2.5: add(1, f"volume {ra:.1f}x the early days")
+    if rng is not None and rng <= 12:
+        add(1, f"tight {rng:.0f}% range")
+    if c10 is not None:
+        if c10 < -2: add(-1.5, "price drifting down")
+        elif c10 >= 0: add(0.5, "price not falling")
+    if pos is not None:
+        if pos >= 0.5: add(0.5, "closing in the upper half of the range")
+        elif pos < 0.3: add(-0.5, "closing near the bottom of the range")
+    if up is not None:
+        if up >= 15: add(1.5, f"{up:.0f}% room to the first resistance")
+        elif up >= 8: add(1, f"{up:.0f}% room to the first resistance")
+        elif up >= 5: add(0.5, f"{up:.0f}% room to the first resistance")
+        else: add(-1.5, "resistance is right above the price")
+    if dn is not None and dn >= 25:
+        add(-1, f"first support is {dn:.0f}% below")
+    p, w = own_points(f.get("own"))
+    pts += p
+    why += w
+    if f.get("sq"):
+        add(1, "also on the squeeze list")
+    label = "Leaning up" if pts >= 3.5 else "Leaning down" if pts <= -1.5 else "50/50"
+    return round(pts, 1), label, why
 
 
 # ---------- support, resistance and a rule-based guess ----------
@@ -382,12 +586,12 @@ def make_levels(raw, price, chg, stage, rvol, bias_override=None):
         parts.append("high risk" + (" penny" if price < 0.5 else ""))
     if bias_override:
         bias = bias_override
-    parts.append({"Leaning up": "momentum leaning up", "Fade risk": "already extended, fade risk", "50/50": "momentum 50/50", "Leaning down": "leaning down"}[bias])
+    parts.append({"Leaning up": "momentum leaning up", "Fade risk": "fade risk" + (", already extended" if stage == "Extended" or chg >= 150 else ""), "50/50": "momentum 50/50", "Leaning down": "leaning down"}[bias])
     return {"s": sl, "r": rl, "up": up, "down": dn, "bias": bias, "note": " - ".join(parts)}
 
 
 # ---------- stocks you bought from the momentum page: keep their price and estimates fresh ----------
-def update_held(sess, today, lvc, rows_by_t):
+def update_held(sess, today, lvc, rows_by_t, own=None):
     """Price, volume and support/resistance estimates for every open stock in momentum_holds.json."""
     hd = (load(os.path.join(DATA, "momentum_holds.json"), {}) or {}).get("holdings", [])
     hts = sorted({h["t"] for h in hd if h.get("t") and not h.get("sold")})
@@ -413,8 +617,28 @@ def update_held(sess, today, lvc, rows_by_t):
         if not r:
             continue
         stage = stage_of(r["chg"], r["rvol"])
-        lv = make_levels(lvc.get(t) or None, r["p"], r["chg"], stage or "Held", r["rvol"])
-        out.append({"t": t, "p": round(r["p"], 4), "chg": round(r["chg"], 1), "rvol": round(r["rvol"], 1), "stage": stage, "lv": lv})
+        fr0 = rows_by_t.get(t)
+        if fr0 is not None and fr0.get("lv"):
+            lv = fr0["lv"]                                   # flagged and in the top list: same levels and guess as the main page
+        else:
+            raw_lv = lvc.get(t) or None
+            lv = make_levels(raw_lv, r["p"], r["chg"], stage or "Held", r["rvol"])
+            sc0 = None
+            if stage:
+                flt0, vol0 = r.get("flt"), r.get("vol") or 0
+                sc0, _ = score_row(r["chg"], r["rvol"], vol0 / flt0 * 100 if flt0 else None, flt0, vol0 * r["p"])
+            pts, label, why = lean_mom({"stage": stage, "chg": r["chg"], "rvol": r["rvol"], "score": sc0, "up": lv["up"], "down": lv["down"],
+                                        "own": (own or {}).get(t)})
+            lv = make_levels(raw_lv, r["p"], r["chg"], stage or "Held", r["rvol"], label)
+            lv["lean"], lv["why"] = pts, why
+        fr = rows_by_t.get(t)
+        if fr is not None:                                   # flagged this run: same score as the main list (includes the Extended continuation rule)
+            sc = fr["score"]
+        else:
+            flt, vol = r.get("flt"), r.get("vol") or 0
+            turn = vol / flt * 100 if flt else None
+            sc, _ = score_row(r["chg"], r["rvol"], turn, flt, vol * r["p"])
+        out.append({"t": t, "p": round(r["p"], 4), "chg": round(r["chg"], 1), "rvol": round(r["rvol"], 1), "stage": stage, "score": sc, "lv": lv, "own": (own or {}).get(t)})
     return out
 
 
@@ -432,7 +656,11 @@ def main():
     seen = state.setdefault("seen", {})
     hist = state.setdefault("hist", {})
     record_hist(rows, hist, sess, now.isoformat())
-    apply_continuation(rows, hist, sess)
+    peaks = state.setdefault("pk", {})
+    for r in rows:
+        q = peaks.setdefault(r["t"], {"chg": r["chg"], "p": r["p"]})
+        q["chg"], q["p"] = max(q["chg"], r["chg"]), max(q["p"], r["p"])
+    apply_continuation(rows, hist, sess, peaks)
     bflags = (load(os.path.join(DATA, "base.json"), {}) or {}).get("flags", {})
     alerts = []
     for r in rows:
@@ -445,7 +673,8 @@ def main():
         ob = hist.get(r["t"]) or []
         s["c"] = {"score": r["score"], "raw": (r.get("cont") or {}).get("raw", r["score"]), "bonus": (r.get("cont") or {}).get("bonus"),
                   "notes": (r.get("cont") or {}).get("notes"), "n": len(ob), "p": r["p"], "hi": max([o["p"] for o in ob] + [r["p"]]),
-                  "vol": r["vol"], "chg": r["chg"], "ts": now.isoformat()}
+                  "vol": r["vol"], "chg": r["chg"], "ts": now.isoformat(),
+                  "pk": r.get("pk"), "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "prior": r.get("prior")}
         r["first"], r["first_p"], r["first_stage"] = s["ts"], s["p"], s["stage"]
         r["since"] = round((r["p"] / s["p"] - 1) * 100, 1) if s["p"] else None
         on_sq = sq.get(r["t"]) if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist") else None
@@ -469,15 +698,28 @@ def main():
             print("levels skipped:", ex)
         for t in need:
             lvc[t] = raw_levels(got.get(t), today) or {}
+    own = {}
+    try:
+        own = get_own([r["t"] for r in rows[:LV_N]] + held_tickers(), today)
+    except Exception as ex:
+        print("ownership skipped:", ex)
     for r in rows[:LV_N]:
-        lv = make_levels(lvc.get(r["t"]) or None, r["p"], r["chg"], r["stage"], r["rvol"])
+        raw_lv = lvc.get(r["t"]) or None
+        lv = make_levels(raw_lv, r["p"], r["chg"], r["stage"], r["rvol"])
+        r["own"] = own.get(r["t"])
+        pts, label, why = lean_mom({"stage": r["stage"], "chg": r["chg"], "rvol": r["rvol"], "score": r["score"], "up": lv["up"], "down": lv["down"],
+                                    "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "own": r["own"], "sq": bool(r.get("sq"))})
+        lv = make_levels(raw_lv, r["p"], r["chg"], r["stage"], r["rvol"], label)
+        lv["lean"], lv["why"] = pts, why
         r["lv"] = lv
         s0 = seen[r["t"]]
+        s0["c"]["lean"] = pts
         if "bias" not in s0:
             s0["s1"] = lv["s"][0]["p"] if lv["s"] else None
             s0["r1"] = lv["r"][0]["p"] if lv["r"] else None
             s0["bias"] = lv["bias"]
-    held = update_held(sess, today, lvc, {r["t"]: r for r in rows})
+            s0["lean"], s0["own"], s0["prior"] = pts, r["own"], r.get("prior")
+    held = update_held(sess, today, lvc, {r["t"]: r for r in rows}, own)
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
     out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log)}
@@ -563,7 +805,7 @@ def evaluate_base(bars, flt=None):
     if sc < B_MIN_SCORE:
         return None
     return {"p": round(w[-1]["c"], 4), "score": sc, "ratio": round(ratio, 1), "rng": round(rng, 1), "chg10": round(chg, 1),
-            "dollar": int(dollar), "flt": flt}
+            "dollar": int(dollar), "flt": flt, "pos": round(pos, 2)}
 
 
 def fetch_base_candidates():
@@ -614,9 +856,9 @@ def fetch_bars(tickers, period="2mo"):
 
 def base_stats(log):
     done = [e for e in log if e.get("out")]
-    def grp(keyf):
+    def grp(keyf, src=None):
         g = {}
-        for e in done:
+        for e in (done if src is None else src):
             g.setdefault(keyf(e), []).append(e)
         return sorted([{"k": k, "n": len(v), "cont": round(100 * sum(1 for x in v if x["out"]["cont"]) / len(v)),
                         "fade": round(100 * sum(1 for x in v if x["out"]["fade"]) / len(v)),
@@ -631,7 +873,8 @@ def base_stats(log):
                        "s1": pct([x["out"]["s1_held"] for x in v if "s1_held" in x["out"]])} for k, v in bg.items()], key=lambda z: z["k"])
     return {"n": len(done), "pending": len(log) - len(done), "by_bias": by_bias,
             "by_score": grp(lambda e: "65 and above" if e["score"] >= 65 else "50 to 64" if e["score"] >= 50 else "35 to 49"),
-            "by_ratio": grp(lambda e: "4x and above" if e["ratio"] >= 4 else "2.5x to 4x" if e["ratio"] >= 2.5 else "1.5x to 2.5x")}
+            "by_ratio": grp(lambda e: "4x and above" if e["ratio"] >= 4 else "2.5x to 4x" if e["ratio"] >= 2.5 else "1.5x to 2.5x"),
+            "by_lean": grp(lambda e: "3.5 and above" if e["lean"] >= 3.5 else "0 to 3.5" if e["lean"] >= 0 else "below 0", [e for e in done if e.get("lean") is not None])}
 
 
 def run_base():
@@ -643,9 +886,20 @@ def run_base():
     logp = os.path.join(DATA, "base_log.json")
     log = load(logp, [])
     rows = []
+    ev = {}
     for c in cands:
         b = bars.get(c["t"])
         r = evaluate_base(b, c["flt"]) if b else None
+        if r:
+            ev[c["t"]] = r
+    own = {}
+    try:
+        own = get_own(sorted(ev, key=lambda t: -ev[t]["score"]), today.isoformat(), max_new=40, budget=240)
+    except Exception as ex:
+        print("ownership skipped:", ex)
+    for c in cands:
+        b = bars.get(c["t"])
+        r = ev.get(c["t"])
         if not r:
             continue
         r["t"] = c["t"]
@@ -656,21 +910,20 @@ def run_base():
             e0 = {"t": r["t"], "day": today.isoformat(), "p": r["p"], "score": r["score"], "ratio": r["ratio"], "rng": r["rng"], "flt": r["flt"]}
             log.append(e0)
         raw = raw_levels(b, today.isoformat())
-        up_guess = None
         lv = make_levels(raw, r["p"], 0, "Base", 0)
-        if raw:                                    # for a base: leaning up needs a decent score, a price that is not sinking, and room before resistance
-            if r["score"] >= 55 and r["chg10"] >= 0 and lv["up"] is not None and lv["up"] >= 5:
-                up_guess = "Leaning up"
-            elif r["chg10"] < -2:
-                up_guess = "Leaning down"
-            else:
-                up_guess = "50/50"
-            lv = make_levels(raw, r["p"], 0, "Base", 0, up_guess)
+        r["own"] = own.get(r["t"])
+        on_sq = sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist")
+        pts, label, why = lean_base({"score": r["score"], "ratio": r["ratio"], "rng": r["rng"], "chg10": r["chg10"], "pos": r.get("pos"),
+                                     "up": lv["up"], "down": lv["down"], "own": r["own"], "sq": on_sq})
+        if raw:
+            lv = make_levels(raw, r["p"], 0, "Base", 0, label)
+        lv["lean"], lv["why"] = pts, why
         r["lv"] = lv
         if "bias" not in e0 and raw:
             e0["s1"] = lv["s"][0]["p"] if lv["s"] else None
             e0["r1"] = lv["r"][0]["p"] if lv["r"] else None
             e0["bias"] = lv["bias"]
+            e0["lean"], e0["own"] = pts, r["own"]
         r["first_day"], r["first_p"] = e0["day"], e0["p"]
         r["since"] = round((r["p"] / e0["p"] - 1) * 100, 1) if e0["p"] else None
         if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist"):
