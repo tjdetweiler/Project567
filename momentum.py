@@ -158,11 +158,64 @@ def evaluate(rows, sess):
     return out
 
 
-HIST_KEEP, HIST_TICKERS = 60, 60
+HIST_KEEP, HIST_TICKERS = 100, 60
 
 
 def _step(p):
     return 0.05 if p < 0.5 else 0.10 if p < 1 else 0.25 if p < 3 else 0.5 if p < 10 else 1.0
+
+
+def _rates(obs):
+    """Volume traded per minute between consecutive readings (negative steps, such as a data reset, count as 0)."""
+    rates = []
+    for a, c in zip(obs, obs[1:]):
+        try:
+            mins = max((dt.datetime.fromisoformat(c["ts"]) - dt.datetime.fromisoformat(a["ts"])).total_seconds() / 60, 1)
+        except Exception:
+            mins = 15
+        rates.append(max(c["vol"] - a["vol"], 0) / mins)
+    return rates
+
+
+def vol_ratio(hist, sess):
+    """Latest 3 intervals' volume pace against the intervals before, this session. None until there are 4 readings."""
+    obs = [o for o in (hist or []) if o.get("sess") == sess]
+    if len(obs) < 4:
+        return None
+    rates = _rates(obs)
+    late, early = rates[-3:], rates[:-3]
+    if not early or sum(early) <= 0:
+        return None
+    return (sum(late) / len(late)) / (sum(early) / len(early))
+
+
+def premarket(hist):
+    """Premarket behaviour from this morning's readings: total volume, price range, and whether volume was steady. None with under 4 readings."""
+    obs = [o for o in (hist or []) if o.get("sess") == "pre"]
+    if len(obs) < 4:
+        return None
+    ps = [o["p"] for o in obs]
+    rng = (max(ps) / min(ps) - 1) * 100 if min(ps) > 0 else 0
+    rates = _rates(obs)
+    mean = sum(rates) / len(rates) if rates else 0
+    cv = (sum((x - mean) ** 2 for x in rates) / len(rates)) ** 0.5 / mean if mean > 0 else None
+    steady = cv is not None and cv <= 0.75 and all(x > 0 for x in rates)
+    return {"n": len(obs), "vol": int(max(o["vol"] for o in obs)), "rng": round(rng, 1), "steady": bool(steady), "side": bool(rng <= 6)}
+
+
+def update_break(bs, r, lv, ratio, now_iso):
+    """Watches the first resistance above the price. When the price moves 0.5% above it, that is a break.
+    ok = volume pace held (ratio 0.8 or more); False = fading; None = not enough readings to tell. Returns the new break or None."""
+    b = bs.setdefault(r["t"], {"lvl": None, "hits": []})
+    hit = None
+    if b["lvl"] is not None and r["p"] >= b["lvl"] * 1.005:
+        hit = {"lvl": b["lvl"], "p": r["p"], "ts": now_iso, "ok": (ratio >= 0.8) if ratio is not None else None,
+               "ratio": round(ratio, 2) if ratio is not None else None}
+        b["hits"].append(hit)
+        b["lvl"] = None
+    if b["lvl"] is None and lv and lv.get("r"):
+        b["lvl"] = lv["r"][0]["p"]
+    return hit
 
 
 def continuation(hist, sess):
@@ -189,13 +242,7 @@ def continuation(hist, sess):
     bonus += b
     notes.append(f"{off:.0f}% below the high" if off >= 1 else "at the high")
     # 2b) volume trend: volume traded per minute, latest 3 intervals vs the ones before
-    rates = []
-    for a, c in zip(obs, obs[1:]):
-        try:
-            mins = max((dt.datetime.fromisoformat(c["ts"]) - dt.datetime.fromisoformat(a["ts"])).total_seconds() / 60, 1)
-        except Exception:
-            mins = 15
-        rates.append(max(c["vol"] - a["vol"], 0) / mins)
+    rates = _rates(obs)
     late, early = rates[-3:], rates[:-3]
     if early and sum(early) > 0:
         ratio = (sum(late) / len(late)) / (sum(early) / len(early))
@@ -251,7 +298,7 @@ def apply_continuation(rows, hist, sess, peaks=None):
 
 
 def record_hist(rows, hist, sess, ts):
-    for r in [x for x in rows if x["chg"] >= 15][:HIST_TICKERS]:
+    for r in rows[:HIST_TICKERS]:
         h = hist.setdefault(r["t"], [])
         h.append({"p": r["p"], "vol": r["vol"], "sess": sess, "ts": ts})
         del h[:-HIST_KEEP]
@@ -268,7 +315,8 @@ def roll_day(state, today):
                     "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess"),
                     "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias"),
                     "raw": s.get("raw"), "c": s.get("c"), "lean": s.get("lean"), "own": s.get("own"), "prior": s.get("prior"),
-                    "pk": (s.get("c") or {}).get("pk")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
+                    "pk": (s.get("c") or {}).get("pk"),
+                    **({"brk": s.get("brk1") or "none"} if s.get("lvd") else {}), "pre": s.get("pre")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
 
@@ -315,7 +363,11 @@ def summarize(log):
     return {"n": len(done), "pending": len(log) - len(done), "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
             "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias,
             "by_lean": grp(lambda e: "3 and above" if e["lean"] >= 3 else "1 to 3" if e["lean"] >= 1 else "-2 to 1" if e["lean"] > -2 else "below -2",
-                           [e for e in done if e.get("lean") is not None])}
+                           [e for e in done if e.get("lean") is not None]),
+            "by_brk": grp(lambda e: "No break" if e["brk"] == "none" else "Broke, volume held" if e["brk"].get("ok") else "Broke, volume fading" if e["brk"].get("ok") is False
+                          else "Broke, volume unknown", [e for e in done if e.get("brk")]),
+            "by_pre": grp(lambda e: "Steady and tight" if e["pre"]["steady"] and e["pre"]["side"] else "Steady, not tight" if e["pre"]["steady"]
+                          else "Tight, uneven" if e["pre"]["side"] else "Uneven and wide", [e for e in done if e.get("pre")])}
 
 
 # ---------- who holds the stock, and a better guess ----------
@@ -436,6 +488,14 @@ def lean_mom(f):
     p, w = own_points(f.get("own"), hot=chg >= 40)
     pts += p
     why += w
+    bk = f.get("brk")
+    if bk:
+        if bk.get("ok") is True: add(1.5, f"broke ${bk['lvl']} resistance on steady volume")
+        elif bk.get("ok") is False: add(-0.5, f"broke ${bk['lvl']} resistance but volume is fading")
+        else: add(0.5, f"broke ${bk['lvl']} resistance (volume not confirmed yet)")
+    pm = f.get("pre")
+    if pm and pm.get("steady") and pm.get("side"):
+        add(1, "steady premarket volume in a tight range")
     if f.get("sq"):
         add(1, "also on the squeeze list")
     sc = f.get("score")
@@ -703,16 +763,30 @@ def main():
         own = get_own([r["t"] for r in rows[:LV_N]] + held_tickers(), today)
     except Exception as ex:
         print("ownership skipped:", ex)
+    for r in rows:
+        r["pre"] = premarket(hist.get(r["t"]))
+    bs = state.setdefault("brk", {})
     for r in rows[:LV_N]:
         raw_lv = lvc.get(r["t"]) or None
         lv = make_levels(raw_lv, r["p"], r["chg"], r["stage"], r["rvol"])
         r["own"] = own.get(r["t"])
+        hit = update_break(bs, r, lv, vol_ratio(hist.get(r["t"]), sess), now.isoformat()) if raw_lv else None
+        hits = (bs.get(r["t"]) or {}).get("hits") or []
+        r["brk"] = hits[-1] if hits else None
+        s0 = seen[r["t"]]
+        s0["lvd"], s0["pre"] = bool(raw_lv), r.get("pre")
+        if hit:
+            s0.setdefault("brk1", hit)
+            if hit["ok"] and r["stage"] != "Extended" and not r.get("post") and s0.get("brk_n", 0) < 2:        # at most 2 break alerts per stock per day
+                s0["brk_n"] = s0.get("brk_n", 0) + 1
+                alerts.append({"id": f"brk-{r['t']}-{hit['lvl']}-{today}", "t": r["t"], "kind": "momentum",
+                               "msg": f"Broke ${hit['lvl']} resistance at ${r['p']:.2f} with volume holding. {r['stage']}, score {r['score']}."})
         pts, label, why = lean_mom({"stage": r["stage"], "chg": r["chg"], "rvol": r["rvol"], "score": r["score"], "up": lv["up"], "down": lv["down"],
-                                    "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "own": r["own"], "sq": bool(r.get("sq"))})
+                                    "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "own": r["own"], "sq": bool(r.get("sq")),
+                                    "brk": r["brk"], "pre": r.get("pre")})
         lv = make_levels(raw_lv, r["p"], r["chg"], r["stage"], r["rvol"], label)
         lv["lean"], lv["why"] = pts, why
         r["lv"] = lv
-        s0 = seen[r["t"]]
         s0["c"]["lean"] = pts
         if "bias" not in s0:
             s0["s1"] = lv["s"][0]["p"] if lv["s"] else None
