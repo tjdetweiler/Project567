@@ -1,0 +1,67 @@
+name: holdings-monitor
+on:
+  schedule:
+    - cron: "7,22,37,52 13-20 * * 1-5"   # backup schedule (GitHub often runs these late); the script skips anything outside US market hours
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Leave as manual for a test run. An outside scheduler sends external."
+        default: "manual"
+permissions:
+  contents: write
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_DATA: ${{ secrets.DATA_TOKEN != '' && secrets.DATA_REPO != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check out the private data repo
+        if: env.HAS_DATA == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Decide whether to run
+        id: gate
+        if: env.HAS_DATA == 'true'
+        run: python monitor.py gate
+        env:
+          RUN_SOURCE: ${{ inputs.source }}
+      - name: Install packages
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install yfinance pandas
+          pip install pywebpush || echo "pywebpush not installed: only in-page alerts will work"
+      - name: Check prices and send alerts
+        if: steps.gate.outputs.run == 'true'
+        run: python monitor.py
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+      - name: Save the private data
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cd data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "monitor" || echo "no changes"
+          for i in 1 2 3 4; do
+            git pull --rebase -X theirs && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          echo "Could not push after 4 attempts"
+          exit 1

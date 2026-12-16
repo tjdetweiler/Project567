@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Alert setup</title>
+<style>
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:560px;margin:0 auto;padding:14px;background:#f6f7f9;color:#14181f}
+@media (prefers-color-scheme:dark){body{background:#0e1116;color:#e8ebf0}textarea{background:#171b22;color:#e8ebf0}}
+h1{font-size:19px}button{font:inherit;padding:11px 14px;border-radius:10px;border:1px solid #0f766e;background:#0f766e;color:#fff;font-weight:600}
+textarea{width:100%;font:13px/1.4 ui-monospace,monospace;padding:9px;border:1px solid #9aa3b255;border-radius:8px;box-sizing:border-box}
+p{margin:8px 0}
+</style>
+</head>
+<body>
+<h1>Alert setup (one time)</h1>
+<p><strong>What this does:</strong> Creates a pair of keys in this browser so alerts can reach your phone when the screener page is closed.</p>
+<p><strong>Step 1:</strong> Tap the button.</p>
+<p><button id="go">Create keys</button></p>
+<p><strong>Step 2:</strong> Copy the <strong>private key</strong> into a GitHub secret named <strong>VAPID_PRIVATE_KEY</strong> (public repo, Settings, Secrets and variables, Actions). Also add a secret named <strong>VAPID_SUBJECT</strong> with the value mailto:your-email@example.com. Never share the private key.</p>
+<textarea id="priv" rows="2" readonly placeholder="Private key"></textarea>
+<p><strong>Step 3:</strong> Put the <strong>public key</strong> into <strong>docs/config.json</strong> in your repo, like this: {"vapid_public": "the public key"}. The public key is safe to publish.</p>
+<textarea id="pub" rows="3" readonly placeholder="Public key"></textarea>
+<p><strong>Step 4:</strong> On the screener page, tap Turn on alerts.</p>
+<p><strong>Note:</strong> The keys are made on this device and are not sent anywhere. If you lose the private key, run this page again and replace both keys.</p>
+<script>
+function b64u(buf){var s="",a=new Uint8Array(buf);for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+async function make(){var k=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+ var pub=await crypto.subtle.exportKey("raw",k.publicKey),jwk=await crypto.subtle.exportKey("jwk",k.privateKey);return{pub:b64u(pub),priv:jwk.d}}
+document.getElementById("go").onclick=async function(){var r=await make();document.getElementById("pub").value=r.pub;document.getElementById("priv").value=r.priv};
+</script>
+</body>
+</html>
