@@ -54,6 +54,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Float turnover:</b> Today's volume as a percentage of the shares that can trade. Over 100% means the whole float changed hands.</div>
 <div class="ln"><b>Since flagged:</b> Price change since this page first saw the stock today. This is the number to watch, not the day's change.</div>
 <div class="ln"><b>Needs to hold, next resistance:</b> Price levels worked out from the last 6 months of daily prices: earlier swing highs and lows, yesterday's close and low, half of today's move, and round numbers when there is no earlier high. Traders watch these levels, but they are not guarantees.</div>
+<div class="ln"><b>Learned odds:</b> Two chances worked out from every past flag whose result is known: the chance the stock trades 10% above the flag price (same day or next day), and the chance it fades (next day close 10% or more below). They use relative volume, change today, price, session, stage and float turnover, and are refitted every day. They show only after 300 results, and only while they rank an unseen day better than guessing. Usual is the average over all past flags. Treat them as odds, not promises. A flag is a watch; the Entry signal alert (a level break with volume holding) is the better moment to act.</div>
 <div class="ln"><b>Guess:</b> A points rule, not a forecast. Points are added for an early stage, high relative volume, room before the first resistance, trading near the day's high, steady volume and new highs, high short interest, institutional holders, tight free float, a high score, and being on the squeeze list. Points are taken away for a late stage, an earlier spike, a big drop from the day's high, fading volume, resistance right above, mostly retail holders after a big move, and a low score. Leaning up needs +3 points or more. Minus 2 or lower is Fade risk (after a big move) or Leaning down. In between is 50/50. For a quiet base the points use the base score, volume build, tight range, price trend, room to resistance and holders; Leaning up needs +3.5. The holder numbers come from Yahoo (retail is only what is left after insiders and institutions) and may be old or missing. The point values are my guesses, so use the Track record (By guess and By lean points) to see whether they work.</div>
 <div class="ln"><b>Quiet base:</b> A flat price for about 10 days (range 30% or less, change between -5% and +15%) while volume builds (the last 3 days at least 1.5x the first 6). It is checked once a day after the close. Many such stocks just stay flat, so the track record is the test. A "Moving now" stock that was on this list shows a "Was on the quiet base list" line.</div>
 <div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
@@ -75,6 +76,10 @@ function lvSupport(r){var v=r.lv;if(!v)return"";
  (v.r&&v.r.length?'<div class="ln"><b>Next resistance:</b> '+pf(v.r[0].p)+(v.up!=null?' <span class="mut">(+'+v.up+'% away)</span>':"")+'</div>':"")}
 function guessLine(r){var v=r.lv;if(!v)return"";
  return'<div class="ln"><b>Guess:</b> <span class="'+(BC[v.bias]||"")+'">'+esc(v.bias)+'</span> <span class="mut">('+(v.lean!=null?"points "+(v.lean>0?"+":"")+v.lean+", ":"")+'a rule-based estimate)</span></div>'}
+function oddsLine(r){var o=r.odds,I=D&&D.odds_info;if(!o||!I)return guessLine(r);var a=[];
+ if(o.up!=null)a.push('+10% chance <span class="'+(I.up!=null&&o.up>=I.up+10?"g":"")+'">'+o.up+'%</span>'+(I.up!=null?' <span class="mut">(usual '+Math.round(I.up)+'%)</span>':""));
+ if(o.fade!=null)a.push('fade chance <span class="'+(I.fade!=null&&o.fade>=I.fade+10?"r":"")+'">'+o.fade+'%</span>'+(I.fade!=null?' <span class="mut">(usual '+Math.round(I.fade)+'%)</span>':""));
+ return'<div class="ln"><b>Learned odds:</b> '+a.join(" · ")+' <span class="mut">(from '+I.n+' past flags)</span></div>'}
 function noteLine(r){var v=r.lv;return v?'<div class="ln mut">'+esc(r.t)+" - "+esc(v.note)+'</div>':""}
 function lvHtml(r){if(!r.lv)return"";return lvSupport(r)+guessLine(r)+ownHtml(r.own)+noteLine(r)}
 function ownHtml(o){if(!o)return"";var a=[];if(o.ins!=null)a.push("insiders "+o.ins+"%");if(o.inst!=null)a.push("institutions "+o.inst+"%");if(o.ret!=null)a.push("retail about "+o.ret+"%");if(o.short!=null)a.push("short interest "+o.short+"% of float");
@@ -137,7 +142,7 @@ function render(){
  $("list").innerHTML=rows.length?rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
   return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span>'+(r.brk?'<span class="badge '+(r.brk.ok===false?"y":"g")+'">Broke level</span>':"")+'</div>'+
   '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span></div>'+
-  guessLine(r)+
+  oddsLine(r)+
   '<div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+(r.flt?' <span class="mut">('+num(r.flt)+' share float)</span>':"")+'</div>'+
   '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
   '<div class="ln"><b>Relative volume:</b> '+r.rvol+'x normal</div>'+
@@ -152,7 +157,7 @@ function render(){
   ownHtml(r.own)+noteLine(r)+
   (r.base?'<div class="ln"><b>Was on the quiet base list:</b> since '+esc(r.base.day)+' at $'+r.base.p+' ('+(r.base.since>0?"+":"")+r.base.since+'% since)</div>':"")+
   (r.sq?'<div class="ln"><b>Squeeze screener:</b> <span class="g">'+esc(r.sq.decision)+', score '+r.sq.score+'</span> ('+esc(r.sq.progress)+')</div>':"")+
-  '<details class="dsec"><summary>More details</summary>'+lvMore(r)+
+  '<details class="dsec"><summary>More details</summary>'+(r.odds?guessLine(r):"")+lvMore(r)+
   '<div class="ln"><b>Float:</b> '+(r.flt?num(r.flt)+" shares"+(r.fsrc==="yahoo"?' <span class="mut">(from Yahoo)</span>':r.fsrc==="estimate"?' <span class="mut">(estimate: market cap divided by price)</span>':""):"Unknown")+'</div>'+
   '<div class="ln"><b>Money traded:</b> $'+num(r.dollar)+'</div>'+
   '<div class="ln"><b>First flagged:</b> '+tm(r.first)+' at $'+r.first_p+' as '+esc(r.first_stage)+'</div></details><div class="acts" style="margin-top:8px"><button class="bb" data-k="m" data-t="'+esc(r.t)+'">I bought this</button></div></div>'}).join(""):'<div class="card mut">Nothing matches the filters right now.</div>';
