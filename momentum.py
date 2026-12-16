@@ -926,6 +926,8 @@ def fill_outcomes():
     log = load(path, [])
     today = dt.datetime.now(ET).date()
     n = 0
+    why = {"waiting": 0, "no_data": 0, "failed": 0}
+    shown = 0
     for e in log:
         d_e = dt.date.fromisoformat(e["day"])
         if out_ok(e) or d_e >= today or d_e < today - dt.timedelta(days=12) or n >= 220:
@@ -936,6 +938,10 @@ def fill_outcomes():
             h = h.dropna(subset=["Close", "High", "Low"])
             h = h[h.index.map(lambda x: x.date()) >= d0]
             if len(h) < 2 or h.index[1].date() >= today:      # next day not finished yet: try again later
+                why["no_data" if len(h) < 2 else "waiting"] += 1
+                if shown < 3:
+                    shown += 1
+                    print("outcome waiting:", e["t"], e["day"], "bars:", [str(i.date()) for i in h.index])
                 continue
             p = e["p"]
             hi_rest = max(float(h["High"].iloc[0]), float(h["High"].iloc[1]))
@@ -948,7 +954,9 @@ def fill_outcomes():
                 e["out"]["s1_held"] = float(h["Low"].iloc[1]) >= e["s1"] * 0.98               # next day stayed above the first support (2% leeway)
             n += 1
         except Exception as ex:
+            why["failed"] += 1
             print("outcome failed", e["t"], ex)
+    print("outcomes not filled:", why, "| records still without a complete outcome:", sum(1 for e in log if not out_ok(e)))
     save(path, log)
     cur = load(os.path.join(DATA, "momentum.json"), {})
     cur["stats"] = summarize(log)
