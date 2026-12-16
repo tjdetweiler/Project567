@@ -176,7 +176,7 @@ def fetch_universe(sess, names=None, gainers=False):
         avg90 = d.get("average_volume_90d_calc")
         if avg90 and vol:                          # yesterday's spike inflates the 10-day average, so also compare with the 3-month average
             rvol = max(float(rvol or 0), vol / avg90)
-        flt, mc = d.get("float_shares_outstanding"), d.get("market_cap_basic")
+        flt, mc = good_float(d.get("float_shares_outstanding"), vol), d.get("market_cap_basic")
         opn = d.get("open")
         copen = (price / opn - 1) * 100 if sess == "regular" and opn and opn > 0 else None
         rows.append({"t": t, "p": price, "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
@@ -375,10 +375,110 @@ def roll_day(state, today):
                     "flt": s.get("flt"), "stage": s["stage"], "score": s["score"], "sess": s.get("sess"),
                     "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias"),
                     "raw": s.get("raw"), "c": s.get("c"), "lean": s.get("lean"), "own": s.get("own"), "prior": s.get("prior"), "copen": s.get("copen"), "burst": s.get("burst"),
-                    "pk": (s.get("c") or {}).get("pk"),
+                    "pk": (s.get("c") or {}).get("pk"), "odds": s.get("odds"),
                     **({"brk": s.get("brk1") or "none"} if s.get("lvd") else {}), "pre": s.get("pre")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
+
+
+# ---------- learned odds: refitted from the log every day ----------
+ODDS_MIN_ROWS = 300              # no odds are shown until the log has this many finished outcomes
+UP_PCT = 10.0                    # "+10% chance": the stock traded 10% above the flag price (same day or next day)
+ODDS_NAMES = ["log relative volume", "change today", "log price", "market open", "after-hours", "Running stage", "Building stage", "log float turnover"]
+
+
+def odds_feats(e, sess=None):
+    s = sess or e.get("sess")
+    t = min(max(e.get("turn") or 0, 0), 5000)
+    return [math.log10(max(float(e.get("rvol") or 1), 1)), min(max(float(e.get("chg") or 0), -20), 150) / 50, math.log10(max(float(e.get("p") or 1), 0.01)),
+            1.0 if s == "regular" else 0.0, 1.0 if s == "post" else 0.0, 1.0 if e.get("stage") == "Running" else 0.0,
+            1.0 if e.get("stage") == "Building" else 0.0, math.log10(1 + t)]
+
+
+def _sig(z):
+    return 1 / (1 + math.exp(-max(min(z, 30), -30)))
+
+
+def fit_logit(X, y, lam=0.015, iters=500, lr=0.5):
+    n, k = len(X), len(X[0])
+    base = min(max(sum(y) / n, 0.01), 0.99)
+    w, b = [0.0] * k, math.log(base / (1 - base))
+    for _ in range(iters):
+        gw, gb = [0.0] * k, 0.0
+        for xi, yi in zip(X, y):
+            e = _sig(b + sum(wj * xj for wj, xj in zip(w, xi))) - yi
+            gb += e
+            for j in range(k):
+                gw[j] += e * xi[j]
+        b -= lr * gb / n
+        w = [wj - lr * (g / n + lam * wj) for wj, g in zip(w, gw)]
+    return w, b
+
+
+def auc(y, sc):
+    pos = [s for s, v in zip(sc, y) if v]
+    neg = [s for s, v in zip(sc, y) if not v]
+    if not pos or not neg:
+        return None
+    win = sum((p > q) + 0.5 * (p == q) for p in pos for q in neg)
+    return win / (len(pos) * len(neg))
+
+
+def _std(rows):
+    X = [odds_feats(e) for e in rows]
+    k = len(X[0])
+    mu = [sum(x[j] for x in X) / len(X) for j in range(k)]
+    sd = [max((sum((x[j] - mu[j]) ** 2 for x in X) / len(X)) ** 0.5, 1e-6) for j in range(k)]
+    return X, mu, sd
+
+
+def fit_odds(log):
+    """Two small models (chance of +10%, chance of a fade) fitted on every finished outcome. The newest day is held out first:
+    a model is only shown if it ranks that unseen day better than guessing (checked per model)."""
+    rows = [e for e in log if out_ok(e) and e.get("rvol") and e.get("p")]
+    info = {"asof": dt.datetime.now(ET).isoformat(), "n": len(rows), "ok": False}
+    if len(rows) < ODDS_MIN_ROWS:
+        return info
+    tg = {"up": lambda e: 1 if e["out"]["high"] >= UP_PCT else 0, "fade": lambda e: 1 if e["out"]["fade"] else 0}
+    days = sorted({e["day"] for e in rows})
+    test = [e for e in rows if e["day"] == days[-1]]
+    train = [e for e in rows if e["day"] != days[-1]]
+    hold = len(test) >= 40 and len(train) >= 200
+    X, mu, sd = _std(rows)
+    Xs = [[(v - m) / s for v, m, s in zip(x, mu, sd)] for x in X]
+    info.update({"ok": True, "names": ODDS_NAMES, "mu": mu, "sd": sd, "test_day": days[-1] if hold else None})
+    for k, f in tg.items():
+        y = [f(e) for e in rows]
+        a = None
+        if hold:
+            Xt, mut, sdt = _std(train)
+            w0, b0 = fit_logit([[(v - m) / s for v, m, s in zip(x, mut, sdt)] for x in Xt], [f(e) for e in train])
+            xt = [[(v - m) / s for v, m, s in zip(odds_feats(e), mut, sdt)] for e in test]
+            a = auc([f(e) for e in test], [b0 + sum(wj * xj for wj, xj in zip(w0, x)) for x in xt])
+        w, b = fit_logit(Xs, y)
+        info[k] = {"w": [round(v, 4) for v in w], "b": round(b, 4), "base": round(100 * sum(y) / len(y), 1), "auc": round(a, 2) if a is not None else None}
+        info["ok_" + k] = a is None or a >= 0.55
+    info["ok"] = bool(info["ok_up"] or info["ok_fade"])
+    return info
+
+
+def apply_odds(rows, model, sess):
+    for r in rows:
+        r["odds"] = None
+        if not model or not model.get("ok"):
+            continue
+        f = [(v - m) / s for v, m, s in zip(odds_feats({"rvol": r["rvol"], "chg": r["chg"], "p": r["p"], "turn": r.get("turn"), "stage": r["stage"]}, sess), model["mu"], model["sd"])]
+        o = {}
+        for k in ("up", "fade"):
+            m = model.get(k)
+            if m and model.get("ok_" + k):
+                o[k] = round(100 * _sig(m["b"] + sum(w * x for w, x in zip(m["w"], f))))
+        r["odds"] = o or None
+
+
+def _odds_txt(r):
+    o = r.get("odds") or {}
+    return (" Odds: " + ", ".join(x for x in ((f"+10% {o['up']}%" if "up" in o else ""), (f"fade {o['fade']}%" if "fade" in o else "")) if x) + ".") if o else ""
 
 
 def send_alerts(alerts):
@@ -485,17 +585,35 @@ def held_tickers():
     return sorted({h["t"] for h in hd if h.get("t") and not h.get("sold")})
 
 
+MIN_FLOAT = 300_000              # a float below this is almost always bad data
+MAX_TURN = 5000.0                # volume above 50x the float is treated as a bad float, not a real squeeze
+
+
+def good_float(f, vol=None):
+    """Float shares if believable, else None (so the next source is tried)."""
+    try:
+        f = float(f)
+    except (TypeError, ValueError):
+        return None
+    if f < MIN_FLOAT or (vol and vol / f * 100 > MAX_TURN):
+        return None
+    return f
+
+
 def apply_floats(rows, own):
     """Float source order: 1) TradingView  2) Yahoo (floatShares)  3) an estimate: market cap divided by price. fsrc says which one was used."""
     for r in rows:
-        if r.get("flt"):
-            r["fsrc"] = r.get("fsrc") or "tradingview"
+        vol = r.get("vol")
+        tv = good_float(r.get("flt"), vol) if r.get("fsrc") in (None, "tradingview") else r.get("flt")
+        if tv:
+            r["flt"], r["fsrc"] = tv, r.get("fsrc") or "tradingview"
             continue
-        f = ((own or {}).get(r["t"]) or {}).get("fs")
-        if f:
-            r["flt"], r["fsrc"] = float(f), "yahoo"
-        elif r.get("mc") and r["p"] > 0:
-            r["flt"], r["fsrc"] = r["mc"] / r["p"], "estimate"
+        yh = good_float(((own or {}).get(r["t"]) or {}).get("fs"), vol)
+        es = good_float(r["mc"] / r["p"], vol) if r.get("mc") and r["p"] > 0 else None
+        if yh:
+            r["flt"], r["fsrc"] = yh, "yahoo"
+        elif es:
+            r["flt"], r["fsrc"] = es, "estimate"
         else:
             r["flt"], r["fsrc"] = None, None
 
@@ -835,6 +953,8 @@ def main():
         q = peaks.setdefault(r["t"], {"chg": r["chg"], "p": r["p"]})
         q["chg"], q["p"] = max(q["chg"], r["chg"]), max(q["p"], r["p"])
     apply_continuation(rows, hist, sess, peaks)
+    model = load(os.path.join(DATA, "momentum_model.json"), {})
+    apply_odds(rows, model, sess)
     bflags = (load(os.path.join(DATA, "base.json"), {}) or {}).get("flags", {})
     alerts = []
     for r in rows:
@@ -842,7 +962,7 @@ def main():
         if s is None:
             seen[r["t"]] = {"ts": now.isoformat(), "p": r["p"], "chg": r["chg"], "rvol": r["rvol"], "turn": r["turn"], "flt": r["flt"],
                             "stage": r["stage"], "score": r["score"], "sess": sess, "alerted": False, "copen": r.get("copen"), "burst": r.get("burst"),
-                            "raw": (r.get("cont") or {}).get("raw", r["score"])}
+                            "raw": (r.get("cont") or {}).get("raw", r["score"]), "odds": r.get("odds")}
             s = seen[r["t"]]
         ob = hist.get(r["t"]) or []
         s["c"] = {"score": r["score"], "raw": (r.get("cont") or {}).get("raw", r["score"]), "bonus": (r.get("cont") or {}).get("bonus"),
@@ -861,7 +981,7 @@ def main():
             s["alerted"] = True
             alerts.append({"id": f"mom-{r['t']}-{today}", "t": r["t"], "kind": "momentum",
                            "msg": (f"Also on the squeeze list ({on_sq['decision']}, score {on_sq['score']}). " if on_sq else "") +
-                                  f"{r['stage']}: {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Score {r['score']}."})
+                                  f"Watch: {r['stage']}, {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Score {r['score']}." + _odds_txt(r)})
     lvc = state.setdefault("lv", {})
     need = [r["t"] for r in rows[:LV_N] if r["t"] not in lvc]
     if need:
@@ -894,7 +1014,7 @@ def main():
             if hit["ok"] and r["stage"] != "Extended" and not r.get("post") and s0.get("brk_n", 0) < 2:        # at most 2 break alerts per stock per day
                 s0["brk_n"] = s0.get("brk_n", 0) + 1
                 alerts.append({"id": f"brk-{r['t']}-{hit['lvl']}-{today}", "t": r["t"], "kind": "momentum",
-                               "msg": f"Broke ${hit['lvl']} resistance at ${r['p']:.2f} with volume holding. {r['stage']}, score {r['score']}."})
+                               "msg": f"Entry signal: broke ${hit['lvl']} resistance at ${r['p']:.2f} with volume holding. {r['stage']}, score {r['score']}." + _odds_txt(r)})
         pts, label, why = lean_mom({"stage": r["stage"], "chg": r["chg"], "rvol": r["rvol"], "score": r["score"], "up": lv["up"], "down": lv["down"],
                                     "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "own": r["own"], "sq": bool(r.get("sq")),
                                     "brk": r["brk"], "pre": r.get("pre"), "burst": r.get("burst")})
@@ -910,7 +1030,8 @@ def main():
     held = update_held(sess, today, lvc, {r["t"]: r for r in rows}, own)
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
-    out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log)}
+    out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log),
+           "odds_info": ({"n": model["n"], "up": (model.get("up") or {}).get("base") if model.get("ok_up") else None, "fade": (model.get("fade") or {}).get("base") if model.get("ok_fade") else None} if model.get("ok") else None)}
     save(os.path.join(DATA, "momentum.json"), out)
     save(os.path.join(DATA, "momentum_state.json"), state)
     send_alerts(alerts)
@@ -962,6 +1083,12 @@ def fill_outcomes():
     cur["stats"] = summarize(log)
     save(os.path.join(DATA, "momentum.json"), cur)
     print("outcomes filled:", n, "| total with outcome:", cur["stats"]["n"])
+    try:
+        mdl = fit_odds(log)
+        save(os.path.join(DATA, "momentum_model.json"), mdl)
+        print("odds model:", {k: mdl.get(k) for k in ("n", "ok", "ok_up", "ok_fade", "test_day")}, "| unseen-day AUC up/fade:", (mdl.get("up") or {}).get("auc"), (mdl.get("fade") or {}).get("auc"))
+    except Exception as ex:
+        print("odds model skipped:", ex)
     try:
         fill_base_outcomes()
     except Exception as ex:
