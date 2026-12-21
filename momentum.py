@@ -14,6 +14,12 @@ the statistics are the real test, not the score."""
 import datetime as dt, json, math, os, sys
 from zoneinfo import ZoneInfo
 
+try:
+    import momentum_v2 as v2                     # the pre-breakout layer; the original watch keeps working if it fails to load
+except Exception as _ex:
+    v2 = None
+    print("V2 layer not loaded:", _ex)
+
 DATA = os.environ.get("DATA_DIR", "data")
 ET = ZoneInfo("America/New_York")
 M_MIN_PRICE, M_MAX_PRICE = 0.05, 10.0   # a little wider than the squeeze screener, since a stock can run before it is flagged
@@ -47,6 +53,15 @@ def clean(o):
 def save(path, obj):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     json.dump(clean(obj), open(path, "w"), separators=(",", ":"))
+
+
+def pre_loop_active(minutes=20):
+    """True while the pre-breakout loop (prebreakout.py) is alive: it saves prebreakout.json every minute or two. Then this script leaves V2 to it."""
+    try:
+        a = json.load(open(os.path.join(DATA, "prebreakout.json"))).get("asof")
+        return (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(a)).total_seconds() < minutes * 60
+    except Exception:
+        return False
 
 
 def out_ok(e):
@@ -122,7 +137,7 @@ def fetch_universe(sess, names=None, gainers=False):
     import requests
     base_cols = ["name", "close", "change", "volume", "relative_volume_10d_calc", "average_volume_10d_calc", "float_shares_outstanding",
                  "market_cap_basic", "premarket_change", "premarket_volume", "postmarket_change", "postmarket_volume"]
-    chain = [["Perf.W", "open", "average_volume_90d_calc"], ["Perf.W", "open"], []]        # extras are optional: if the scanner refuses one, retry with fewer
+    chain = [["Perf.W", "open", "average_volume_90d_calc", "bid", "ask"], ["Perf.W", "open", "average_volume_90d_calc"], ["Perf.W", "open"], []]        # extras are optional: if the scanner refuses one, retry with fewer
     if gainers:
         sort_by = {"pre": "premarket_change", "post": "postmarket_change"}.get(sess, "change")
         vol_f = {"pre": "premarket_volume", "post": "postmarket_volume"}.get(sess, "volume")
@@ -180,7 +195,8 @@ def fetch_universe(sess, names=None, gainers=False):
         opn = d.get("open")
         copen = (price / opn - 1) * 100 if sess == "regular" and opn and opn > 0 else None
         rows.append({"t": t, "p": price, "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
-                     "flt": flt, "fsrc": "tradingview" if flt else None, "mc": mc, "avg": avg, "wk": d.get("Perf.W"), "copen": copen})
+                     "flt": flt, "fsrc": "tradingview" if flt else None, "mc": mc, "avg": avg, "wk": d.get("Perf.W"), "copen": copen,
+                     "bid": d.get("bid"), "ask": d.get("ask")})
     return rows
 
 
@@ -941,6 +957,11 @@ def save_why(uni, rows, sess, now, cut):
         t = u["t"]
         d = {"p": round(u["p"], 4), "chg": round(u["chg"], 1), "rvol": round(u["rvol"], 1), "vol": int(u["vol"]), "dollar": int(u["vol"] * u["p"]),
              "flt": u.get("flt"), "fsrc": u.get("fsrc")}
+        if v2 is not None:
+            try:
+                d["v2why"] = v2.eligibility(u, sess, v2.time_rvol(u["rvol"], sess, now.astimezone(ET)))
+            except Exception:
+                pass
         if t in byt:
             d.update({"flag": True, "score": byt[t]["score"], "stage": byt[t]["stage"], "rank": rank[t]})
         else:
@@ -1067,9 +1088,35 @@ def main():
             s0["bias"] = lv["bias"]
             s0["lean"], s0["own"], s0["prior"] = pts, r["own"], r.get("prior")
     held = update_held(sess, today, lvc, {r["t"]: r for r in rows}, own)
+    v2res, sigmodel = {"rows": [], "alerts": [], "signals": [], "info": None}, {}
+    if v2 is not None and pre_loop_active():
+        v2res["info"] = {"ok": False, "skipped": "the pre-breakout loop is running", "asof": now.isoformat()}
+        print("V2 left to the pre-breakout loop")
+    elif v2 is not None:
+        try:
+            sigmodel = load(os.path.join(DATA, v2.SIGMODEL_FILE), {})
+            def _levels_for(ts):
+                got = fetch_bars(ts, LV_BARS)
+                for t in ts:
+                    lvc[t] = raw_levels(got.get(t), today) or {}
+            v2res = v2.process(uni, rows, sess, now, state, lvc, _levels_for, sigmodel=sigmodel)
+            if v2res["signals"]:                                           # first WATCH and first ENTRY of the day, logged separately
+                sp = os.path.join(DATA, v2.SIG_FILE)
+                sl = load(sp, [])
+                have_ids = {x["id"] for x in sl}
+                save(sp, (sl + [x for x in v2res["signals"] if x["id"] not in have_ids])[-v2.SIG_KEEP:])
+            if v2res["info"] and v2res["info"].get("ok"):                  # V2 ran: its WATCH and ENTRY alerts replace the original two alerts
+                alerts = [a for a in alerts if not a["id"].startswith(("mom-", "brk-"))] + v2res["alerts"]
+            print("V2:", v2res["info"], "| signals logged:", len(v2res["signals"]))
+        except Exception as ex:
+            v2res = {"rows": [], "alerts": [], "signals": [], "info": {"ok": False, "error": str(ex)[:120]}}
+            print("v2 skipped:", ex)
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
     out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log),
+           "v2rows": v2res["rows"], "v2info": v2res["info"],
+           "v2stats": (v2.signal_stats(load(os.path.join(DATA, v2.SIG_FILE), [])) if v2 is not None else None),
+           "v2prog": ({"n": sigmodel.get("n", 0), "need": v2.SIG_MIN, "ok": bool(sigmodel.get("ok"))} if v2 is not None else None),
            "odds_info": ({"n": model["n"], "up": (model.get("up") or {}).get("base") if model.get("ok_up") else None, "fade": (model.get("fade") or {}).get("base") if model.get("ok_fade") else None} if model.get("ok") else None)}
     save(os.path.join(DATA, "momentum.json"), out)
     try:
@@ -1126,6 +1173,16 @@ def fill_outcomes():
     cur["stats"] = summarize(log)
     save(os.path.join(DATA, "momentum.json"), cur)
     print("outcomes filled:", n, "| total with outcome:", cur["stats"]["n"])
+    if v2 is not None and not pre_loop_active():
+        try:
+            nn, sigs = v2.fill_signal_outcomes(os.path.join(DATA, v2.SIG_FILE), today)
+            m2 = v2.fit_sig_model(sigs)
+            save(os.path.join(DATA, v2.SIGMODEL_FILE), m2)
+            cur["v2stats"], cur["v2prog"] = v2.signal_stats(sigs), {"n": m2.get("n", 0), "need": v2.SIG_MIN, "ok": bool(m2.get("ok"))}
+            save(os.path.join(DATA, "momentum.json"), cur)
+            print("V2 signal outcomes filled:", nn, "| resolved signals:", m2.get("n"), "| probabilities shown:", m2.get("ok"))
+        except Exception as ex:
+            print("V2 outcomes skipped:", ex)
     try:
         mdl = fit_odds(log)
         save(os.path.join(DATA, "momentum_model.json"), mdl)
