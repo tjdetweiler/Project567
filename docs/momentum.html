@@ -28,6 +28,10 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
 <div class="row" style="margin-top:8px"><button id="v1" class="pri">Moving now</button><button id="v2">Quiet base</button></div>
 <details class="card" id="hd"><summary><b id="hsum">Holdings</b></summary><div id="hbody" style="margin-top:8px"></div></details>
+<details class="card" id="wd"><summary><b>Why wasn't a stock flagged?</b></summary>
+<div class="mut" style="margin:6px 0">Type a ticker you saw on another screener. It shows the reason from the latest run.</div>
+<div class="row"><input id="wq" placeholder="Ticker, for example YAAS" autocapitalize="characters" autocomplete="off" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"><button id="wgo" class="pri">Check</button></div>
+<div id="wr" style="margin-top:8px"></div></details>
 <div class="card" id="bf" style="display:none"><b id="bft">I bought this</b>
 <div class="mut" style="margin:4px 0 8px">Saved to your private repo. The holdings monitor then watches it for your stop and target, and the estimates update every 15 minutes.</div>
 <div class="row"><div><div class="mut">Shares</div><input id="bq" type="number" inputmode="decimal" step="1" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div>
@@ -166,6 +170,17 @@ function render(){
  var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
  var tb=function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""};
  $("trt").innerHTML=s.n?tb(s.by_bias)+t("By lean points",s.by_lean)+t("By level break",s.by_brk)+t("By premarket volume",s.by_pre)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+async function whyCheck(){var t=($("wq").value||"").trim().toUpperCase().replace(/[^A-Z]/g,""),o=$("wr");if(!t){o.textContent="Type a ticker first.";return}
+ if(!SYNC.repo||!SYNC.token){o.textContent="Not connected. Save your repo and token in the Trade journal first.";return}
+ o.textContent="Checking…";
+ try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/momentum_why.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});
+  if(r.status===404){o.innerHTML="<b>No data yet:</b> it appears after the next momentum run with the new momentum.py.";return}
+  if(!r.ok){o.innerHTML="<b>Could not load:</b> error "+r.status+".";return}
+  var W=await r.json(),x=(W.rows||{})[t],c=W.cut||{},L=W.limits||{},when="<span class='mut'>Latest run: "+tm(W.asof)+" ("+(SN[W.session]||W.session)+"), "+W.n+" stocks looked at, "+W.flagged+" flagged.</span>";
+  if(x&&x.flag){o.innerHTML="<b>"+esc(t)+":</b> <span class='g'>It was flagged</span>: score "+x.score+", "+esc(x.stage)+", rank "+x.rank+" of "+W.flagged+(x.rank>W.top?". The page lists only the top "+W.top+" by score.":".")+"<br>"+when;return}
+  if(x){o.innerHTML="<b>"+esc(t)+":</b> looked at, but not flagged.<br>"+x.why.map(function(w){return"• "+esc(w)}).join("<br>")+"<br><span class='mut'>Its numbers: $"+x.p+", "+(x.chg>=0?"+":"")+x.chg+"% today, "+x.rvol+"x relative volume, "+num(x.vol)+" shares, $"+num(x.dollar)+" traded"+(x.flt?", float "+num(x.flt):"")+".</span><br>"+when;return}
+  o.innerHTML="<b>"+esc(t)+":</b> not in the lists the latest run looked at.<br>The run pulls the top "+(c.n||400)+" stocks by relative volume"+(c.rvol!=null?" (the last one had "+c.rvol+"x)":"")+(c.gn?" plus the top "+c.gn+" gainers"+(c.gain!=null?" (the last was up "+(c.gain>=0?"+":"")+c.gain+"%)":""):"")+", priced $"+L.min_price+" to $"+L.max_price+", on NASDAQ, NYSE or AMEX. So it most likely had less relative volume than that cut-off and was not among the top gainers, or its price or exchange is outside the range (OTC stocks are left out), or in pre-market it had not traded yet.<br>"+when}
+ catch(e){o.textContent="Could not load. Check your connection."}}
 async function load(){
  if(!SYNC.repo||!SYNC.token){$("st").innerHTML="<b>Not connected:</b> Open the Trade journal, save your repo and token under Private repo sync, then come back here.";return}
  $("st").textContent="Loading…";
@@ -203,7 +218,7 @@ $("bsave").onclick=async function(){if(!BUY)return;var q=+$("bq").value,bp=+$("b
  $("bmsg").textContent="Saving…";var e0={t:BUY.t,bp:bp,q:q,sp:sp||0,tp:tp||0,bd:today0(),src:BUY.k==="b"?"base":"momentum"},ed=!!BUY.edit;
  try{await mutate(function(l){if(ed){var f=false;l=l.map(function(x){if(x.t===e0.t&&!x.sold){f=true;return Object.assign({},x,{bp:bp,q:q,sp:sp||0,tp:tp||0})}return x});if(f)return l}
   return l.filter(function(x){return x.t!==e0.t||x.sold}).concat([e0])},(ed?"Edit ":"Bought ")+e0.t);$("bf").style.display="none";renderHolds();$("hd").open=true}catch(er){var c=parseInt(er,10);$("bmsg").textContent="Could not save (error "+er+"). "+(c>=500?"GitHub had a temporary problem. Wait a minute and tap Save again.":(c===401||c===403||c===404)?"Check the token has Contents read and write on the private repo, and the repo name is exact.":"Tap Save again, and tell me this error if it repeats.")}};$("v2").onclick=function(){setView(2)};
-$("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
+$("wgo").onclick=whyCheck;$("wq").onkeydown=function(e){if(e.key==="Enter")whyCheck()};$("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
 </script>
 </body>
 </html>
