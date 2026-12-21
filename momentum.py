@@ -914,6 +914,42 @@ def update_held(sess, today, lvc, rows_by_t, own=None):
     return out
 
 
+def why_not(r, sess):
+    """Plain reasons a stock from the pulled lists did not pass the flag rules (empty list = it passes)."""
+    out = []
+    need = MIN_DOLLAR / 2 if sess in ("pre", "post") else MIN_DOLLAR
+    dollar = r["vol"] * r["p"]
+    turn = r["vol"] / r["flt"] * 100 if r.get("flt") else None
+    if dollar < need:
+        out.append(f"Money traded is ${dollar:,.0f}, below the ${need:,.0f} minimum")
+    if r["rvol"] < MIN_RVOL and not (turn is not None and turn >= 40 and r["chg"] >= 15):
+        out.append(f"Relative volume is {r['rvol']:.1f}x, below the {MIN_RVOL:g}x minimum (the only exception is a float that has already traded 40%+ of itself while the stock is up 15%+)")
+    if stage_of(r["chg"], r["rvol"], r.get("copen")) is None:
+        if r["chg"] < -2:
+            out.append(f"Down {abs(r['chg']):.1f}% from the previous close. Only stocks up 5%+, flat to -2% on 5x volume, or bouncing 20%+ off a gap-down open are followed")
+        elif r["chg"] < 5:
+            out.append(f"Up only {r['chg']:+.1f}% with {r['rvol']:.1f}x volume. Needs +5% or more, or 5x volume with a move between -2% and +5%")
+    return out
+
+
+def save_why(uni, rows, sess, now, cut):
+    """momentum_why.json: for every stock the last run looked at, whether it was flagged and why not. The page's lookup box reads it."""
+    rank = {r["t"]: i + 1 for i, r in enumerate(rows)}
+    byt = {r["t"]: r for r in rows}
+    res = {}
+    for u in uni:
+        t = u["t"]
+        d = {"p": round(u["p"], 4), "chg": round(u["chg"], 1), "rvol": round(u["rvol"], 1), "vol": int(u["vol"]), "dollar": int(u["vol"] * u["p"]),
+             "flt": u.get("flt"), "fsrc": u.get("fsrc")}
+        if t in byt:
+            d.update({"flag": True, "score": byt[t]["score"], "stage": byt[t]["stage"], "rank": rank[t]})
+        else:
+            d.update({"flag": False, "why": why_not(u, sess) or ["Passed the basic rules but no stage fits right now"]})
+        res[t] = d
+    save(os.path.join(DATA, "momentum_why.json"), {"asof": now.isoformat(), "session": sess, "n": len(uni), "flagged": len(rows), "top": TOP, "cut": cut,
+                                                    "limits": {"min_price": M_MIN_PRICE, "max_price": M_MAX_PRICE, "min_rvol": MIN_RVOL}, "rows": res})
+
+
 # ---------- main ----------
 def main():
     sess = session()
@@ -925,9 +961,12 @@ def main():
     if sess == "regular" and now.astimezone(ET).time() < dt.time(9, 35):
         sess = "pre"                    # the scanner still shows yesterday's price and volume for a few minutes after the open
     uni = fetch_universe(sess)
+    cut = {"rvol": round(min(u["rvol"] for u in uni), 1) if uni else None, "n": len(uni)}      # the least relative volume that still made the top-400 list
     try:
         have = {u["t"] for u in uni}
-        uni += [u for u in fetch_universe(sess, gainers=True) if u["t"] not in have]
+        gl = fetch_universe(sess, gainers=True)
+        cut["gain"], cut["gn"] = (round(min(u["chg"] for u in gl), 1) if gl else None), len(gl)  # the smallest gain that still made the top-gainers list
+        uni += [u for u in gl if u["t"] not in have]
     except Exception as ex:
         print("gainers list skipped:", ex)
     fill_floats(uni, today, sess)
@@ -1033,6 +1072,10 @@ def main():
     out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log),
            "odds_info": ({"n": model["n"], "up": (model.get("up") or {}).get("base") if model.get("ok_up") else None, "fade": (model.get("fade") or {}).get("base") if model.get("ok_fade") else None} if model.get("ok") else None)}
     save(os.path.join(DATA, "momentum.json"), out)
+    try:
+        save_why(uni, rows, sess, now, cut)
+    except Exception as ex:
+        print("why file skipped:", ex)
     save(os.path.join(DATA, "momentum_state.json"), state)
     send_alerts(alerts)
     print(f"flagged {len(rows)} | new alerts {len(alerts)} | session {sess} | top:", [(r['t'], r['score'], r['stage']) for r in rows[:5]])
