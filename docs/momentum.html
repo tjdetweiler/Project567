@@ -26,7 +26,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <h1>Momentum Watch</h1>
 <div class="sub" id="st">Loading…</div>
 <div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
-<div class="row" style="margin-top:8px"><button id="v1" class="pri">Moving now</button><button id="v2">Quiet base</button></div>
+<div class="row" style="margin-top:8px"><button id="v3" class="pri">Pre-breakout</button><button id="v1">Moving now</button><button id="v2">Quiet base</button></div>
 <details class="card" id="hd"><summary><b id="hsum">Holdings</b></summary><div id="hbody" style="margin-top:8px"></div></details>
 <details class="card" id="wd"><summary><b>Why wasn't a stock flagged?</b></summary>
 <div class="mut" style="margin:6px 0">Type a ticker you saw on another screener. It shows the reason from the latest run.</div>
@@ -39,11 +39,26 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="row" style="margin-top:8px"><div><div class="mut">Stop loss $</div><input id="bs" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div>
 <div><div class="mut">Take profit $</div><input id="bt" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div></div>
 <div class="row" style="margin-top:8px"><button id="bsave" class="pri">Save</button><button id="bcancel">Cancel</button></div><div class="mut" id="bmsg" style="margin-top:6px"></div></div>
-<div class="card" id="mvf"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Rebound</option><option>Running</option><option>Extended</option></select></div>
+<div class="card" id="mvf" style="display:none"><div class="row"><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Rebound</option><option>Running</option><option>Extended</option></select></div>
 <div><div class="mut">Squeeze screener</div><select id="fq"><option value="all">All</option><option value="on">On the squeeze list</option></select></div>
 <div><div class="mut">Minimum score</div><select id="fm"><option value="0">Any</option><option value="40">40</option><option value="55">55</option><option value="70">70</option></select></div></div></div>
-<div id="list"></div>
+<div class="card" id="pvf"><div class="row"><div><div class="mut">Signal</div><select id="ps"><option value="all">All</option><option value="ENTRY">Entry</option><option value="WATCH">Watch</option><option value="FAILED">Failed</option></select></div>
+<div><div class="mut">Minimum score</div><select id="pm"><option value="0">Any</option><option value="50">50</option><option value="65">65</option><option value="75">75</option></select></div></div>
+<div class="mut" id="pinfo" style="margin-top:6px"></div></div>
+<div id="plist"></div>
+<div id="list" style="display:none"></div>
 <div id="blist" style="display:none"></div>
+<details class="card"><summary><b>How Pre-breakout works</b></summary>
+<div class="ln"><b>What it is:</b> A second screener beside Moving now. It looks for stocks that are still early, with volume speeding up and price just under a resistance level, and it separates watching from entering.</div>
+<div class="ln"><b>Watch:</b> Score 65 or more, an early stage, price 0% to 5% under the nearest resistance, volume pace not fading, no failed break in the last hour. Not a buy signal.</div>
+<div class="ln"><b>Entry signal:</b> Score 75 or more, plus a candle that closed 0.5% or more above resistance and held, volume in the break at least 1.5x the previous 15 minutes, price above the average price of the day (VWAP), no bad news, not Extended, spread 2% or less when known. At most 2 per stock per day, with a 30 minute pause after a failed break. The alert can come up to one run late, because the page is rebuilt every 15 minutes.</div>
+<div class="ln"><b>Failed:</b> The stock broke resistance and then closed back under it. No entry until a new setup forms.</div>
+<div class="ln"><b>Score (0 to 100):</b> volume speed-up (25), relative volume adjusted for the time of day (20), structure near resistance and VWAP (20), stage (15), float turnover with a verified float (10), liquidity (10). Then points come off for 5% or 10% below the day's high, fading volume, a failed break, selling below VWAP, an earlier spike of 60% or more, and bad news such as an offering or reverse split.</div>
+<div class="ln"><b>Stages:</b> Pre-breakout (flat to -2% on 5x volume), Early (up 10% to 25%, or 5%+ with a close to a break), Running (25% to 60%), Extended (over 60%, never an entry), Rebound (down on the day but 15%+ off the open).</div>
+<div class="ln"><b>Learned chances:</b> Not shown yet. They appear only after 300 Watch or Entry signals have a known result and the model beats a coin flip on newer days it never saw. Until then the card shows how many signals are collected, and the Fade risk word from the older model for the downside.</div>
+<div class="ln"><b>Speed:</b> A separate loop re-checks the stocks nearest a breakout about every minute, and rescans the whole market about every 3 minutes. It backs off if Yahoo slows it. If the loop is not running, the page falls back to the 15-minute run.</div>
+<div class="ln"><b>Limits:</b> Nothing here is proven yet. There is no history to test it on, so the Track record below fills in as signals finish. Spread is blank unless the data source returns it. News is matched by keywords from Yahoo headlines, so it can miss or misread. Data can be delayed.</div>
+</details>
 <details class="card"><summary><b>What the labels mean</b></summary>
 <div class="ln"><b>Early:</b> Up 5% to 40% on at least 3x normal volume. The move may be starting. These are what the statistics below test.</div>
 <div class="ln"><b>Building:</b> Volume is 5x or more but the price has barely moved. The earliest sign, and the least certain.</div>
@@ -63,10 +78,11 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="ln"><b>Quiet base:</b> A flat price for about 10 days (range 30% or less, change between -5% and +15%) while volume builds (the last 3 days at least 1.5x the first 6). It is checked once a day after the close. Many such stocks just stay flat, so the track record is the test. A "Moving now" stock that was on this list shows a "Was on the quiet base list" line.</div>
 <div class="ln"><b>Score:</b> 0 to 100 from relative volume (35), float turnover (25), small float (15), stage (20) and money traded (5). These weights are my guesses, so trust the track record, not the score.</div>
 </details>
+<details class="card"><summary><b>Pre-breakout track record</b></summary><div class="mut" id="ptr" style="margin-top:8px">Loading…</div></details>
 <details class="card"><summary><b>Track record</b></summary><div class="mut" id="tr" style="margin-top:8px">Loading…</div><div id="trt"></div><div id="trb"></div></details>
 <details class="card"><summary style="font-weight:600">Notes and risks</summary><div class="mut" style="margin-top:6px">This is a watch list, not advice. Many of these stocks fall as fast as they rise, and the spreads can be wide.</div></details>
 <script>
-var $=function(i){return document.getElementById(i)},SYNC={},D=null,B=null,VIEW=1;
+var $=function(i){return document.getElementById(i)},SYNC={},D=null,B=null,VIEW=3;
 try{SYNC=JSON.parse(localStorage.getItem("sq_sync_v1")||"{}")}catch(e){}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})}catch(e){}
@@ -110,7 +126,7 @@ async function mutate(fn,msg){var u="https://api.github.com/repos/"+SYNC.repo+"/
   if((p.status===409||p.status===422||p.status>=500)&&i<2){await new Promise(function(r){setTimeout(r,700*(i+1))});continue}
   try{last=String((await p.json()).message||"").split("\n")[0]}catch(e){}
   throw p.status+(last?" - "+last:"")}}
-function openBuy(t,k){var src=k==="b"?B:D,row=src&&src.rows.filter(function(x){return x.t===t})[0];if(!row)return;BUY={t:t,k:k};
+function openBuy(t,k){var src=k==="b"?B:k==="v"?(D&&{rows:D.v2rows||[]}):D,row=src&&src.rows.filter(function(x){return x.t===t})[0];if(!row)return;BUY={t:t,k:k};
  var lv=row.lv||{},sl=+Math.max(lv.s&&lv.s[0]?lv.s[0].p:0,row.p*0.85).toFixed(4),tp=lv.r&&lv.r[1]?lv.r[1].p:lv.r&&lv.r[0]?lv.r[0].p:+(row.p*1.3).toFixed(3);
  $("bft").textContent="I bought "+t;$("bb").value=row.p;$("bs").value=sl;$("bt").value=tp;$("bq").value="";$("bmsg").textContent="Stop loss is the first support, but never more than 15% below your price. Take profit is the second resistance. Change them if you like.";
  $("bf").style.display="";$("bf").scrollIntoView({behavior:"smooth",block:"center"})}
@@ -141,6 +157,7 @@ function renderHolds(){var open=HL.filter(function(h){return !h.sold}),M={};((D&
   '<div class="acts" style="margin-top:8px"><button class="hed" data-t="'+esc(h.t)+'">Edit</button><button class="hrm" data-t="'+esc(h.t)+'">Remove</button></div></div>'}).join("")+(D&&D.asof?'<div class="mut">Estimates updated: '+tm(D.asof)+'</div>':""):'<div class="mut">Nothing here yet. Tap I bought this on a stock below.</div>'}
 function render(){
  if(!D){return}
+ renderV2();
  $("st").innerHTML="<b>Updated:</b> "+tm(D.asof)+"<br><b>Session:</b> "+(SN[D.session]||D.session)+"<br><b>Stocks flagged:</b> "+D.count;
  var fs=$("fs").value,fm=+$("fm").value,rows=D.rows.filter(function(r){return(fs==="all"||r.stage===fs)&&r.score>=fm&&($("fq").value==="all"||r.sq)});
  $("list").innerHTML=rows.length?rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
@@ -170,6 +187,55 @@ function render(){
  var t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median same-day close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+(x.med0==null?"-":x.med0+"%")+"</td></tr>"}).join("")+"</table>":""};
  var tb=function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""};
  $("trt").innerHTML=s.n?tb(s.by_bias)+t("By lean points",s.by_lean)+t("By level break",s.by_brk)+t("By premarket volume",s.by_pre)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+
+var SGC={ENTRY:"g",WATCH:"y",FAILED:"r"},SGN={ENTRY:"Entry signal",WATCH:"Watch",FAILED:"Failed break"},STN={"PRE-BREAKOUT":"Pre-breakout",EARLY:"Early",RUNNING:"Running",EXTENDED:"Extended",REBOUND:"Rebound"};
+function riskWord(r){var o=r.v1&&r.v1.odds;if(!o||o.fade==null)return"";return o.fade>=40?'<span class="r">High</span>':o.fade>=20?'<span class="y">Medium</span>':'<span class="g">Low</span>'}
+function probLine(r,P){var p=r.probs;if(p){var a=[];if(p.up10_60!=null)a.push("+10% within an hour: <b>"+p.up10_60+"%</b>");if(p.dn5_60!=null)a.push("-5% within an hour: <b>"+p.dn5_60+"%</b>");if(p.up20_nd!=null)a.push("+20% by next day: <b>"+p.up20_nd+"%</b>");
+  return a.length?'<div class="ln"><b>Learned chances:</b> '+a.join(", ")+' <span class="mut">(from past signals, not a promise)</span></div>':""}
+ return '<div class="ln"><b>Learned chances:</b> <span class="mut">collecting, '+((P&&P.n)||0)+' of '+((P&&P.need)||300)+' finished signals</span></div>'}
+function v2Card(r,P){
+ var sg=r.sig&&r.sig!=="NONE"?'<span class="badge '+SGC[r.sig]+'">'+SGN[r.sig]+'</span>':"",sc=r.score>=75?"g":r.score>=65?"y":"";
+ var h='<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge">'+esc(STN[r.stage]||r.stage||"")+'</span>'+sg+'</div>'+
+ '<div class="ln"><b>Score:</b> <span class="'+sc+'">'+r.score+'/100</span> <span class="mut">'+esc(r.why||"")+'</span></div>'+
+ '<div class="ln"><b>Price:</b> $'+r.p+' ('+(r.chg>=0?"+":"")+r.chg+'% today)</div>'+
+ '<div class="ln"><b>Relative volume:</b> '+(r.rvt!=null?r.rvt+'x adjusted for time of day':r.rvol+'x')+(r.rvt!=null&&r.rvol!=null?' <span class="mut">('+r.rvol+'x raw)</span>':"")+'</div>'+
+ '<div class="ln"><b>Volume speed-up:</b> '+(r.acc5!=null?r.acc5+'x the earlier pace <span class="mut">(last 5 minutes)</span>':"Not enough minute data")+'</div>'+
+ '<div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+(r.flt?' <span class="mut">('+num(r.flt)+' share float, '+(r.fsrc==="estimate"?"estimate":"verified")+')</span>':"")+'</div>'+
+ '<div class="ln"><b>Resistance:</b> '+(r.R?'$'+pf(r.R.p).slice(1)+(r.rd!=null?' <span class="mut">('+(r.rd>0?r.rd+'% above the price':'price is above it')+', '+esc(r.R.src||"")+')</span>':""):"None found")+'</div>'+
+ '<div class="ln"><b>From the day\'s high:</b> '+(r.off!=null?r.off+'% below':"Unknown")+'</div>'+
+ '<div class="ln"><b>VWAP:</b> '+(r.vwap!=null?'$'+r.vwap+' <span class="mut">('+(r.vwd>=0?r.vwd+'% above, supportive':Math.abs(r.vwd)+'% below, weak')+')</span>':"Unknown")+'</div>'+
+ '<div class="ln"><b>Spread:</b> '+(r.spread!=null?r.spread+'%':'<span class="mut">not available</span>')+'</div>'+
+ '<div class="ln"><b>Catalyst:</b> '+esc((r.cat&&r.cat.cat)||"No identifiable catalyst")+((r.cat&&r.cat.title)?' <span class="mut">('+esc(r.cat.title)+')</span>':"")+'</div>'+
+ (r.bo?'<div class="ln"><b>Break:</b> Closed above $'+r.bo.R+' at '+tm(r.bo.ts)+' <span class="mut">('+(r.bo.ok===false?"not confirmed":"checked")+')</span></div>':"")+
+ (r.warn&&r.warn.length?'<div class="ln"><b>Warnings:</b> <span class="y">'+r.warn.map(esc).join("; ")+'</span></div>':"")+
+ probLine(r,P)+
+ (riskWord(r)?'<div class="ln"><b>Fade risk (older model):</b> '+riskWord(r)+'</div>':"")+
+ '<details class="dsec"><summary>More details</summary>'+
+ '<div class="ln"><b>Score parts:</b> '+Object.keys(r.parts||{}).map(function(k){return esc(k)+" "+r.parts[k]}).join(", ")+'</div>'+
+ (r.pens&&r.pens.length?'<div class="ln"><b>Taken off:</b><br>'+r.pens.map(function(x){return x[1]+" "+esc(x[0])}).join("<br>")+'</div>':"")+
+ (r.miss&&r.miss.length?'<div class="ln"><b>Missing data:</b> '+r.miss.map(esc).join(", ")+'</div>':"")+
+ '<div class="ln"><b>Money traded in last 5 minutes:</b> '+(r.d5!=null?'$'+num(r.d5):"Unknown")+'</div>'+
+ '<div class="ln"><b>Money traded today:</b> $'+num(r.dollar)+'</div>'+
+ (r.v1?'<div class="ln"><b>Older heat score:</b> '+(r.v1.score!=null?r.v1.score+'/100':"Not on that list")+(r.v1.stage?', '+esc(r.v1.stage):"")+(r.v1.since!=null?', '+(r.v1.since>0?"+":"")+r.v1.since+'% since first flagged':"")+'</div>':"")+
+ '<div class="ln mut">Bars up to '+tm(r.asof)+'.</div></details>'+
+ '<div class="acts" style="margin-top:8px"><button class="bb" data-k="v" data-t="'+esc(r.t)+'">I bought this</button></div></div>';
+ return h}
+function renderV2(){
+ if(!D){return}
+ var I=D.v2info||{},P=D.v2prog||{},rows=D.v2rows||[];
+ var sf=$("ps").value,mf=+$("pm").value;
+ rows=rows.filter(function(r){return(sf==="all"||r.sig===sf)&&r.score>=mf});
+ var why=!D.v2info?"The new layer has not run yet. Upload momentum_v2.py and the new momentum.py, then run the workflow.":(I.ok===false?(I.error?"Pre-breakout skipped on the last run: "+esc(I.error):"Pre-breakout did not run in the last window (market closed or data stale)."):"");
+ var L=D.v2loop,ago=D.v2asof?Math.round((Date.now()-new Date(D.v2asof).getTime())/60000):null;
+ $("pinfo").innerHTML=I.ok?("<b>Checked:</b> "+I.eligible+" stocks passed the filters, "+I.shortlist+" shortlisted, "+I.entry+" entry, "+I.watch+" watch."+(L?"<br><b>Loop:</b> top stocks re-checked every "+L.interval+" seconds"+(L.throttled?", Yahoo slowed it "+L.throttled+" time"+(L.throttled>1?"s":"")+" this run":"")+(ago!=null?"; last check "+(ago<1?"under a minute":ago+" min")+" ago"+(ago>=6?" (the loop may be between runs, or stopped)":""):""):"")):why;
+ $("plist").innerHTML=rows.length?rows.map(function(r){return v2Card(r,P)}).join(""):'<div class="card mut">'+(D.v2info&&I.ok?"Nothing matches right now. Most of the time nothing is close to a break, and that is normal.":"No pre-breakout data yet.")+'</div>';
+ var S=D.v2stats,o="";
+ if(S){["ENTRY","WATCH"].forEach(function(k){var x=S[k];if(!x)return;var p=function(v){return v==null?"-":v+"%"};
+  o+="<h2>"+(k==="ENTRY"?"Entry signals":"Watch signals")+"</h2><div class='mut'>"+x.n+" logged, "+x.done+" with a full hour of results.</div>"+(x.done?"<table><tr><th>Measure</th><th>Result</th></tr>"+
+  "<tr><td>Reached +10% within an hour</td><td>"+p(x.up10)+"</td></tr><tr><td>Fell 5% within an hour</td><td>"+p(x.dn5)+"</td></tr><tr><td>Hit +10% before -5%</td><td>"+p(x.up_first)+"</td></tr><tr><td>Reached +20% by next day</td><td>"+p(x.up20)+"</td></tr>"+
+  "<tr><td>Median best gain (hour)</td><td>"+p(x.mfe)+"</td></tr><tr><td>Median worst drop (hour)</td><td>"+p(x.mae)+"</td></tr><tr><td>Median price after 60 minutes</td><td>"+p(x.p60)+"</td></tr><tr><td>Median next-day close</td><td>"+p(x.c1)+"</td></tr></table>":"")});
+  o+="<div class='mut' style='margin-top:8px'>Measured from the price when the signal was first seen. Learned chances: "+(P.ok?"on":"off until "+(P.need||300)+" finished signals ("+(P.n||0)+" so far)")+".</div>"}
+ $("ptr").innerHTML=o||"No signals yet. Results appear after a signal is logged and an hour has passed."}
 async function whyCheck(){var t=($("wq").value||"").trim().toUpperCase().replace(/[^A-Z]/g,""),o=$("wr");if(!t){o.textContent="Type a ticker first.";return}
  if(!SYNC.repo||!SYNC.token){o.textContent="Not connected. Save your repo and token in the Trade journal first.";return}
  o.textContent="Checking…";
@@ -178,7 +244,7 @@ async function whyCheck(){var t=($("wq").value||"").trim().toUpperCase().replace
   if(!r.ok){o.innerHTML="<b>Could not load:</b> error "+r.status+".";return}
   var W=await r.json(),x=(W.rows||{})[t],c=W.cut||{},L=W.limits||{},when="<span class='mut'>Latest run: "+tm(W.asof)+" ("+(SN[W.session]||W.session)+"), "+W.n+" stocks looked at, "+W.flagged+" flagged.</span>";
   if(x&&x.flag){o.innerHTML="<b>"+esc(t)+":</b> <span class='g'>It was flagged</span>: score "+x.score+", "+esc(x.stage)+", rank "+x.rank+" of "+W.flagged+(x.rank>W.top?". The page lists only the top "+W.top+" by score.":".")+"<br>"+when;return}
-  if(x){o.innerHTML="<b>"+esc(t)+":</b> looked at, but not flagged.<br>"+x.why.map(function(w){return"• "+esc(w)}).join("<br>")+"<br><span class='mut'>Its numbers: $"+x.p+", "+(x.chg>=0?"+":"")+x.chg+"% today, "+x.rvol+"x relative volume, "+num(x.vol)+" shares, $"+num(x.dollar)+" traded"+(x.flt?", float "+num(x.flt):"")+".</span><br>"+when;return}
+  if(x){o.innerHTML="<b>"+esc(t)+":</b> looked at, but not flagged.<br>"+x.why.map(function(w){return"• "+esc(w)}).join("<br>")+(x.v2why&&x.v2why.length?"<br><b>Pre-breakout:</b> not eligible.<br>"+x.v2why.map(function(w){return"• "+esc(w)}).join("<br>"):"")+"<br><span class='mut'>Its numbers: $"+x.p+", "+(x.chg>=0?"+":"")+x.chg+"% today, "+x.rvol+"x relative volume, "+num(x.vol)+" shares, $"+num(x.dollar)+" traded"+(x.flt?", float "+num(x.flt):"")+".</span><br>"+when;return}
   o.innerHTML="<b>"+esc(t)+":</b> not in the lists the latest run looked at.<br>The run pulls the top "+(c.n||400)+" stocks by relative volume"+(c.rvol!=null?" (the last one had "+c.rvol+"x)":"")+(c.gn?" plus the top "+c.gn+" gainers"+(c.gain!=null?" (the last was up "+(c.gain>=0?"+":"")+c.gain+"%)":""):"")+", priced $"+L.min_price+" to $"+L.max_price+", on NASDAQ, NYSE or AMEX. So it most likely had less relative volume than that cut-off and was not among the top gainers, or its price or exchange is outside the range (OTC stocks are left out), or in pre-market it had not traded yet.<br>"+when}
  catch(e){o.textContent="Could not load. Check your connection."}}
 async function load(){
@@ -205,10 +271,15 @@ function renderBase(){
   '<div class="ln"><b>Average money traded per day:</b> $'+num(r.dollar)+'</div></details><div class="acts" style="margin-top:8px"><button class="bb" data-k="b" data-t="'+esc(r.t)+'">I bought this</button></div></div>'}).join(""):'<div class="card mut">Nothing matches the filter.</div>');
  var s=B.stats||{n:0,pending:0},t=function(title,a){return a&&a.length?"<h2>"+title+"</h2><table><tr><th>Group</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Median day-10 close</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+x.cont+"%</td><td>"+x.fade+"%</td><td>"+x.med0+"%</td></tr>"}).join("")+"</table>":""};
  $("trb").innerHTML="<h2>Quiet base</h2>"+(s.n?(function(a){return a&&a.length?"<h2>By guess</h2><table><tr><th>Guess</th><th>Flags</th><th>Continued</th><th>Faded</th><th>Reached first resistance</th><th>Held first support</th></tr>"+a.map(function(x){var p=function(v){return v==null?"-":v+"%"};return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.cont)+"</td><td>"+p(x.fade)+"</td><td>"+p(x.r1)+"</td><td>"+p(x.s1)+"</td></tr>"}).join("")+"</table>":""})(s.by_bias)+"<div class=\"mut\"><b>Checked flags:</b> "+s.n+" · <b>Waiting:</b> "+s.pending+"<br><b>Continued:</b> reached 20% above the flag price within 10 trading days<br><b>Faded:</b> day-10 close 10% or more below it</div>"+t("By lean points",s.by_lean)+t("By score",s.by_score)+t("By volume build",s.by_ratio):"<div class=\"mut\">No results yet. Each flag is checked 10 trading days later.</div>")}
-function setView(v){VIEW=v;$("v1").className=v===1?"pri":"";$("v2").className=v===2?"pri":"";$("list").style.display=v===1?"":"none";$("mvf").style.display=v===1?"":"none";$("blist").style.display=v===2?"":"none";renderBase()}
+function setView(v){VIEW=v;$("v1").className=v===1?"pri":"";$("v2").className=v===2?"pri":"";$("v3").className=v===3?"pri":"";$("list").style.display=v===1?"":"none";$("mvf").style.display=v===1?"":"none";$("blist").style.display=v===2?"":"none";$("plist").style.display=v===3?"":"none";$("pvf").style.display=v===3?"":"none";renderBase()}
 async function loadBase(){try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/base.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});if(r.ok){B=await r.json();renderBase()}}catch(e){}}
-var _l0=load;load=async function(){await _l0();await loadBase();await loadHolds()};
-$("v1").onclick=function(){setView(1)};
+var _first=true,_l0=load,PRE=null;
+async function loadPre(){try{var r=await fetch("https://api.github.com/repos/"+SYNC.repo+"/contents/prebreakout.json?t="+Date.now(),{cache:"no-store",headers:{"Authorization":"Bearer "+SYNC.token,"Accept":"application/vnd.github.raw+json"}});
+ if(!r.ok)return;PRE=await r.json();if(!D)return;var a=D.v2info&&D.v2info.ok&&!D.v2info.skipped?D.v2info.asof:"";
+ if(PRE&&PRE.v2info&&(!a||PRE.asof>=a)){D.v2rows=PRE.v2rows;D.v2info=PRE.v2info;D.v2prog=PRE.v2prog;D.v2stats=PRE.v2stats;D.v2loop=PRE.loop;D.v2asof=PRE.asof}
+ renderV2()}catch(e){}}
+load=async function(){await _l0();await loadPre();if(_first&&D){_first=false;if(!D.v2info)setView(1)}await loadBase();await loadHolds()};
+$("v1").onclick=function(){setView(1)};$("v3").onclick=function(){setView(3)};
 document.addEventListener("click",function(e){var t=e.target;if(t&&t.className==="bb")openBuy(t.getAttribute("data-t"),t.getAttribute("data-k"));
  if(t&&t.className==="hed")openEdit(t.getAttribute("data-t"));
  if(t&&t.className==="hrm"){var tk=t.getAttribute("data-t");if(confirm("Remove "+tk+" from these holdings? Your trade journal is not changed."))mutate(function(l){return l.filter(function(x){return x.t!==tk})},"Remove "+tk).then(renderHolds).catch(function(er){alert("Could not save (error "+er+")")})}});
@@ -218,7 +289,7 @@ $("bsave").onclick=async function(){if(!BUY)return;var q=+$("bq").value,bp=+$("b
  $("bmsg").textContent="Saving…";var e0={t:BUY.t,bp:bp,q:q,sp:sp||0,tp:tp||0,bd:today0(),src:BUY.k==="b"?"base":"momentum"},ed=!!BUY.edit;
  try{await mutate(function(l){if(ed){var f=false;l=l.map(function(x){if(x.t===e0.t&&!x.sold){f=true;return Object.assign({},x,{bp:bp,q:q,sp:sp||0,tp:tp||0})}return x});if(f)return l}
   return l.filter(function(x){return x.t!==e0.t||x.sold}).concat([e0])},(ed?"Edit ":"Bought ")+e0.t);$("bf").style.display="none";renderHolds();$("hd").open=true}catch(er){var c=parseInt(er,10);$("bmsg").textContent="Could not save (error "+er+"). "+(c>=500?"GitHub had a temporary problem. Wait a minute and tap Save again.":(c===401||c===403||c===404)?"Check the token has Contents read and write on the private repo, and the repo name is exact.":"Tap Save again, and tell me this error if it repeats.")}};$("v2").onclick=function(){setView(2)};
-$("wgo").onclick=whyCheck;$("wq").onkeydown=function(e){if(e.key==="Enter")whyCheck()};$("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;load();setInterval(function(){if(!document.hidden)load()},120000);
+$("wgo").onclick=whyCheck;$("wq").onkeydown=function(e){if(e.key==="Enter")whyCheck()};$("ref").onclick=load;$("fs").onchange=render;$("fm").onchange=render;$("fq").onchange=render;$("ps").onchange=renderV2;$("pm").onchange=renderV2;setView(3);load();setInterval(function(){if(!document.hidden)load()},60000);
 </script>
 </body>
 </html>
