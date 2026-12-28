@@ -241,9 +241,9 @@ function estHtml(r){var m=D.model,e=r.est;
 function pct(x){return x==null?"?":(x*100).toFixed(1)+"%"}
 function trackHtml(p){if(!p||!p.labeled)return"<strong>Status:</strong> No outcomes yet. Each scan is logged, and its results are filled in 10 trading days later.";
  var h="<strong>Labeled examples:</strong> "+p.labeled+"<br><strong>All stocks:</strong> +25% squeeze rate "+pct(p.all.sq25)+", +50% squeeze rate "+pct(p.all.sq50)+", average 5-day return "+pct(p.all.ret5)+"<br><strong>By score:</strong>";
- Object.keys(p.by_score||{}).forEach(function(k){var b=p.by_score[k];if(b.n)h+="<br>"+esc(k)+": "+b.n+" stocks, +25%: "+pct(b.sq25)+", +50%: "+pct(b.sq50)+", 5-day return: "+pct(b.ret5)});
+ Object.keys(p.by_score||{}).forEach(function(k){var b=p.by_score[k];if(b.n)h+="<br>"+esc(k)+": "+b.n+" stocks, +25%: "+pct(b.sq25)+", +50%: "+pct(b.sq50)+(b.win25!=null?", +25% before -10%: "+pct(b.win25):"")+(b.med_ret10!=null?", typical 10-day return: "+pct(b.med_ret10):"")+", 5-day return: "+pct(b.ret5)});
  var v=p.model&&p.model.val&&p.model.val.sq25;
- return h+(v?"<br><strong>Model check (newest 20% of data):</strong> AUC "+v.auc+" (0.5 is chance), top 10% hit rate "+pct(v.top10)+" versus "+pct(v.base)+" overall":"")+"<br><strong>Updated:</strong> "+esc(p.asof)}
+ return h+(v?"<br><strong>Model check (on stocks the model had not seen, one row per stock per day):</strong> AUC "+v.auc+" (0.5 is chance), top 10% hit rate "+pct(v.top10)+" versus "+pct(v.base)+" overall"+(p.model.val.win25?"<br><strong>Tradable version (+25% before -10%):</strong> AUC "+p.model.val.win25.auc+", top 10% hit rate "+pct(p.model.val.win25.top10)+" versus "+pct(p.model.val.win25.base)+" overall":""):"")+"<br><strong>Updated:</strong> "+esc(p.asof)}
 function brs(a){return a.map(esc).join("<br>")}
 function momHtml(t){var m=MF[t];if(!m)return"";var c=m.stage==="Extended"?"r":m.stage==="Early"?"g":"y";
  return'<div class="sec"><b>Momentum today:</b><strong class="'+c+'">'+esc(m.stage)+'</strong>, '+(m.chg>=0?"+":"")+m.chg+'% on '+m.rvol+'x volume<br><strong>Since first flagged:</strong> '+(m.since>0?"+":"")+m.since+'% (<a href="momentum.html">Momentum watch</a>)</div>'}
