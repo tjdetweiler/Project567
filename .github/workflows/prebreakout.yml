@@ -58,7 +58,10 @@ jobs:
           cd data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- prebreakout.json prebreakout_state.json momentum_signals.json momentum_sigmodel.json push.json 2>/dev/null || true
+          for f in prebreakout.json prebreakout_state.json momentum_signals.json momentum_sigmodel.json momentum_snaps.json momentum_snapmodel.json push.json; do
+            [ -f "$f" ] && git add -A -- "$f"
+          done
+          true
           git commit -m "prebreakout" || echo "no changes"
           for i in 1 2 3 4; do
             git pull --rebase --autostash -X theirs && git push && exit 0
