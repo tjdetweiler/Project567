@@ -23,6 +23,8 @@ ET = ZoneInfo("America/New_York")
 V2_MIN_PRICE, V2_MAX_PRICE = 0.20, 10.0
 V2_MIN_DOLLAR, V2_MIN_DOLLAR_X = 150_000, 75_000       # regular session / pre-market and after-hours
 V2_RVOL, V2_TURN, V2_GAIN = 3.0, 15.0, 5.0              # time-adjusted RVOL, or float turnover with a gain
+V2_MIN_TURN = 5.0                                       # percent of the float that must have traded today (Dec 28: flat near-$10 trust-like stocks never moved)
+V2_LAST_SIGNAL = dt.time(14, 30)                        # no new Watch/Entry in the regular session after this (10 of 27 early signals came after 2 PM and had no time to work)
 V2_N = 25                                               # stocks that get one-minute bars each run
 V2_WATCH_SCORE, V2_ENTRY_SCORE = 65, 75
 V2_BREAK = 0.005                                        # a break is 0.5% above resistance (the worked example in the spec)
@@ -64,7 +66,15 @@ def _clamp(x, lo=0.0, hi=1.0):
     return max(lo, min(hi, x))
 
 
+SESSION_HOOK = None                                     # momentum.py sets this to its holiday-aware session(); the weekday-only clock below is the fallback
+
+
 def clock_sess(now_et):
+    if SESSION_HOOK is not None:
+        try:
+            return SESSION_HOOK(now_et)
+        except Exception:
+            pass
     if now_et.weekday() >= 5:
         return "closed"
     t = now_et.time()
@@ -134,6 +144,10 @@ def eligibility(u, sess, rvt):
         out.append(f"Time-adjusted relative volume is {rvt:.1f}x, below 3x, and the float has not traded 15%+ of itself with a 5%+ gain")
     if stage2(u["chg"], rvt, u.get("copen")) is None:
         out.append(f"No stage fits a move of {u['chg']:+.1f}% with {rvt:.1f}x volume")
+    if fl is None:
+        out.append("Float is not verified, so float turnover cannot be judged (trust-like and thinly documented stocks are left out)")
+    elif turn is not None and turn < V2_MIN_TURN:
+        out.append(f"Float turnover is {turn:.1f}%, below the {V2_MIN_TURN:.0f}% minimum (too little of the float is trading)")
     return out
 
 
@@ -396,7 +410,9 @@ def decide(c):
         return "NONE", "Strong volume with a falling price: possible selling pressure, no entry"
     if bo and not bo.get("failed") and _age_min(bo["end"], now_et) <= V2_ENTRY_WINDOW:
         why = None
-        if not bo["vol_ok"]:
+        if c.get("sess") == "regular" and now_et.time() >= V2_LAST_SIGNAL:
+            why = "Breakout confirmed but it is after 2:30 PM ET (no new entries late in the day)"
+        elif not bo["vol_ok"]:
             a, d = bo.get("acc1"), bo.get("d5") or 0
             why = f"Breakout without enough volume (acceleration {a if a is not None else 'unknown'}x, needs 1.5x; 5-minute dollars ${d:,.0f}, needs $50,000)"
         elif not bo["vwap_ok"] or c.get("vwap_above") is False:
@@ -425,6 +441,8 @@ def decide(c):
         reason = None
     if c["score"] < V2_WATCH_SCORE:
         return "NONE", reason or f"Score {c['score']}, WATCH needs {V2_WATCH_SCORE}"
+    if c.get("sess") == "regular" and now_et.time() >= V2_LAST_SIGNAL:
+        return "NONE", reason or "After 2:30 PM ET no new WATCH is started (too little time left to work)"
     if c["stage"] not in ("PRE-BREAKOUT", "EARLY"):
         return "NONE", reason or f"Stage {c['stage']}: WATCH needs PRE-BREAKOUT or EARLY"
     d = c.get("dist_r")
@@ -548,6 +566,18 @@ def apply_sig_model(model, d):
 
 
 # ---------- outcomes of logged signals ----------
+TP_UP, TP_DN = 3.0, 2.0                  # tradable label: +3% before -2% within an hour (the median best gain of a signal is under 1%, so +10% was too big a target)
+
+
+def first_hit(w, p, up=TP_UP, dn=TP_DN):
+    """'up' if the high reaches +up% before the low reaches -dn% (a bar that touches both counts as down: the worst case), 'down', or None."""
+    for b in w:
+        u, d = b["h"] >= p * (1 + up / 100), b["l"] <= p * (1 - dn / 100)
+        if u or d:
+            return "down" if d else "up"
+    return None
+
+
 def signal_outcome(sg, bars, daily):
     """bars: all one-minute bars of the signal day; daily: daily bars starting on the signal day. Measured from the price and time
     at which the signal was seen. Returns None until the next trading day is finished."""
@@ -574,7 +604,7 @@ def signal_outcome(sg, bars, daily):
     day_hi = max(b["h"] for b in after)
     d1 = daily[1]
     return {"p15": at(15), "p30": at(30), "p60": at(60), "mfe": round(mfe, 1), "mae": round(mae, 1), "hit10": bool(mfe >= 10), "hit5": bool(mae <= -5),
-            "first": first, "full60": full60, "c1": round((d1["c"] / p - 1) * 100, 1), "h1": round((max(day_hi, d1["h"]) / p - 1) * 100, 1),
+            "first": first, "full60": full60, "tp3": first_hit(w, p) == "up", "c0": round((daily[0]["c"] / p - 1) * 100, 1), "c1": round((d1["c"] / p - 1) * 100, 1), "h1": round((max(day_hi, d1["h"]) / p - 1) * 100, 1),
             "up20": bool(max(day_hi, d1["h"]) / p - 1 >= 0.20)}
 
 
@@ -621,6 +651,139 @@ def fill_signal_outcomes(path, today, bars_fn=None, daily_fn=None, max_n=80):
     return n, sigs
 
 
+# ---------- snapshot log: every shortlisted stock, every 15 minutes, with its own result ----------
+# Watch and Entry signals are rare (about 2 a day), so learning from them alone takes months. A snapshot of every shortlisted stock every
+# 15 minutes gives hundreds of labeled examples a day. Watch and Entry become inputs of the model, not the only things it can learn from.
+SNAP_FILE, SNAPMODEL_FILE = "momentum_snaps.json", "momentum_snapmodel.json"
+SNAP_KEEP, SNAP_MIN, SNAP_EVERY, SNAP_LAST = 20000, 1500, 15, dt.time(15, 0)
+
+
+def make_snaps(rows, now_et, state):
+    """One snapshot per shortlisted stock per 15 minutes, regular session only and not after 3:00 PM (an hour of results is needed)."""
+    if now_et.time() < dt.time(9, 45) or now_et.time() >= SNAP_LAST:
+        return []
+    last = state.setdefault("snap", {})
+    out = []
+    for r in rows:
+        if r.get("sess") != "regular" or not r.get("asof") or r.get("acc5") is None or r.get("p") is None:
+            continue
+        seen = dt.datetime.fromisoformat(r["asof"])
+        if _age_min(seen.isoformat(), now_et) > 6:
+            continue
+        prev = last.get(r["t"])
+        if prev and (seen - dt.datetime.fromisoformat(prev)).total_seconds() < SNAP_EVERY * 60:
+            continue
+        last[r["t"]] = seen.isoformat()
+        out.append({"id": f"{r['t']}-{seen.strftime('%Y-%m-%dT%H%M')}", "t": r["t"], "day": seen.date().isoformat(), "seen_end": seen.isoformat(), "p_seen": r["p"],
+                    "chg": r.get("chg"), "rvt": r.get("rvt"), "acc5": r.get("acc5"), "vwd": r.get("vwd"), "rd": r.get("rd"), "off": r.get("off"), "turn": r.get("turn"),
+                    "stage": r.get("stage"), "score": r.get("score"), "kind": r.get("sig") if r.get("sig") in ("WATCH", "ENTRY") else "NONE", "sess": "regular"})
+    return out
+
+
+def append_snaps(path, new):
+    if not new:
+        return 0
+    cur = _load(path, [])
+    have = {x["id"] for x in cur}
+    add = [x for x in new if x["id"] not in have]
+    _save(path, (cur + add)[-SNAP_KEEP:])
+    return len(add)
+
+
+def snap_progress(m):
+    m = m or {}
+    t = m.get("tp3") or {}
+    return {"n": m.get("n", 0), "need": SNAP_MIN, "ok": bool(m.get("ok")), "auc": t.get("auc"), "auc_new": t.get("auc_new_stocks"), "base": t.get("base"), "top10": t.get("top10"), "label": "+3% before -2% in an hour"}
+
+
+def snap_outcome(sn, bars):
+    end = dt.datetime.fromisoformat(sn["seen_end"])
+    p = sn["p_seen"]
+    w = [b for b in bars if end <= b["ts"] < end + dt.timedelta(minutes=60)]
+    if len(w) < 3:
+        return None
+    full60 = bool(w[-1]["ts"] >= end + dt.timedelta(minutes=54))
+    mfe = (max(b["h"] for b in w) / p - 1) * 100
+    mae = (min(b["l"] for b in w) / p - 1) * 100
+    return {"full60": full60, "mfe": round(mfe, 1), "mae": round(mae, 1), "p60": round((w[-1]["c"] / p - 1) * 100, 1), "tp3": first_hit(w, p) == "up", "dn2": bool(mae <= -TP_DN), "up5": bool(mfe >= 5)}
+
+
+def fill_snap_outcomes(path, today, bars_fn=None, max_pairs=60):
+    """Fills results for snapshots from earlier days, one Yahoo request per stock and day. One-minute data only goes back about a week."""
+    bars_fn = bars_fn or default_day_bars
+    snaps = _load(path, [])
+    todo = {}
+    for sn in snaps:
+        if sn.get("out"):
+            continue
+        d = dt.date.fromisoformat(sn["day"])
+        if d >= today:
+            continue
+        if (today - d).days > 6:
+            sn["out"] = {"na": True}
+            continue
+        todo.setdefault((sn["t"], d), []).append(sn)
+    n = 0
+    for (t, d), group in list(todo.items())[:max_pairs]:
+        try:
+            bars = bars_fn(t, d)
+        except Exception as ex:
+            print("snapshot bars failed", t, ex)
+            continue
+        for sn in group:
+            o = snap_outcome(sn, bars) if bars else {"na": True}
+            if o:
+                sn["out"] = o
+                n += 1
+    _save(path, snaps[-SNAP_KEEP:])
+    return n, snaps
+
+
+def fit_snap_model(snaps):
+    """+3% before -2% within an hour, learned from snapshots. Chronological split by day; shown only if it beats the base rate on newer days."""
+    rows = [s for s in snaps if (s.get("out") or {}).get("full60")]
+    rows.sort(key=lambda s: s["seen_end"])
+    info = {"asof": dt.datetime.now(ET).isoformat(), "n": len(rows), "need": SNAP_MIN, "ok": False}
+    if len(rows) < SNAP_MIN:
+        return info
+    days = sorted({s["day"] for s in rows})
+    if len(days) < 4:
+        info["note"] = "needs at least 4 days"
+        return info
+    cut_day = days[max(int(len(days) * 0.7) - 1, 0)]
+    train, test = [s for s in rows if s["day"] <= cut_day], [s for s in rows if s["day"] > cut_day]
+    if len(test) < 150 or len(train) < 600:
+        return info
+    y = lambda rs: [1 if s["out"]["tp3"] else 0 for s in rs]
+    Xt, mut, sdt = _stdz(train)
+    w0, b0 = fit_logit(Xt, y(train))
+    pr = [_sig(b0 + sum(w * x for w, x in zip(w0, _apply_std(s, mut, sdt)))) for s in test]
+    yte, ytr = y(test), y(train)
+    a = auc(yte, pr)
+    br_m = _mean([(p - v) ** 2 for p, v in zip(pr, yte)])
+    br_b = _mean([(sum(ytr) / len(ytr) - v) ** 2 for v in yte])
+    seen = {s["t"] for s in train}
+    newt = [(p, v) for p, v, s in zip(pr, yte, test) if s["t"] not in seen]            # stocks the model never trained on
+    a_new = auc([v for _, v in newt], [p for p, _ in newt]) if len(newt) >= 100 else None
+    top = sorted(range(len(pr)), key=lambda i: -pr[i])[:max(1, len(pr) // 10)]
+    Xa, mu, sd = _stdz(rows)
+    w, b = fit_logit(Xa, y(rows))
+    info.update({"tp3": {"base": round(100 * sum(y(rows)) / len(rows), 1), "test_base": round(100 * sum(yte) / len(yte), 1), "auc": round(a, 2) if a is not None else None,
+                         "auc_new_stocks": round(a_new, 2) if a_new is not None else None, "top10": round(100 * sum(yte[i] for i in top) / len(top), 1), "n_test": len(test),
+                         "w": [round(v, 4) for v in w], "b": round(b, 4)},
+                 "mu": mu, "sd": sd})
+    info["ok"] = bool(a is not None and a >= 0.55 and br_m < br_b)
+    return info
+
+
+def apply_snap_model(model, d):
+    if not model or not model.get("ok") or not model.get("tp3"):
+        return None
+    m = model["tp3"]
+    z = _apply_std(dict(d, kind=d.get("sig") if d.get("sig") in ("WATCH", "ENTRY") else "NONE", sess="regular"), model["mu"], model["sd"])
+    return {"tp3": int(min(max(round(100 * _sig(m["b"] + sum(w * x for w, x in zip(m["w"], z)))), 2), 98)), "base": m["base"]}
+
+
 def signal_stats(sigs):
     """Per signal type: how many, how many finished, and the share that reached +10% / -5% within an hour or +20% by the next day."""
     res = {}
@@ -659,12 +822,12 @@ def spread_pct(u):
 
 
 # ---------- the run ----------
-def process(uni, rows, sess, now, state, lvc, levels_fn, bars_fn=None, news_fn=None, sigmodel=None, budget_s=150, prefetch=None):
+def process(uni, rows, sess, now, state, lvc, levels_fn, bars_fn=None, news_fn=None, sigmodel=None, budget_s=150, prefetch=None, snapmodel=None):
     """Runs V2 for this run. Returns {"rows", "alerts", "signals", "info"}. Never changes the original rows."""
     bars_fn, news_fn = bars_fn or default_bars, news_fn or default_news
     t0 = time.time()
     now_et = now.astimezone(ET)
-    res = {"rows": [], "alerts": [], "signals": [], "info": {"ok": False, "asof": now.isoformat(), "session": sess}}
+    res = {"rows": [], "alerts": [], "signals": [], "snaps": [], "info": {"ok": False, "asof": now.isoformat(), "session": sess}}
     if clock_sess(now_et) != sess or sess == "closed":
         res["info"]["skipped"] = "the scanner data is not live for this session yet"
         return res
@@ -762,7 +925,7 @@ def process(uni, rows, sess, now, state, lvc, levels_fn, bars_fn=None, news_fn=N
         if not f:
             miss = ["one-minute bars"] + miss
         sig, why = decide({"now_et": now_et, "bo": bo, "st": st, "sp": sp, "score": score, "stage": stg, "stale": stale, "nobars": not f, "spread": spread,
-                           "neg": ctx["neg"], "vwap_above": vwap_above, "dist_r": dist_r, "acc5": ctx["acc5"]})
+                           "neg": ctx["neg"], "vwap_above": vwap_above, "dist_r": dist_r, "acc5": ctx["acc5"], "sess": sess})
         warn = []
         if turn is None and u.get("flt"):
             warn.append("float is an estimate, not verified")
@@ -788,6 +951,7 @@ def process(uni, rows, sess, now, state, lvc, levels_fn, bars_fn=None, news_fn=N
              "v1": ({"score": v1r["score"], "stage": v1r["stage"], "odds": v1r.get("odds"), "lv": v1r.get("lv"), "since": v1r.get("since"), "sq": v1r.get("sq"),
                      "brk": v1r.get("brk"), "own": v1r.get("own")} if v1r else None)}
         d["probs"] = apply_sig_model(sigmodel, dict(d, kind="ENTRY" if sig == "ENTRY" else "WATCH", turn=turn))
+        d["snap"] = apply_snap_model(snapmodel, d)
         out_rows.append(d)
         # signals and alerts
         seen_end = f["last_end"] if f else now.isoformat()
@@ -817,6 +981,10 @@ def process(uni, rows, sess, now, state, lvc, levels_fn, bars_fn=None, news_fn=N
         return (g, d["rd"] if g == 1 and d["rd"] is not None else 0, -d["score"])
     out_rows.sort(key=key)
     res["rows"] = out_rows
+    try:
+        res["snaps"] = make_snaps(out_rows, now_et, state)
+    except Exception as ex:
+        print("v2 snapshots skipped:", ex)
     res["info"].update({"ok": res["info"]["bars"] > 0, "entry": sum(1 for d in out_rows if d["sig"] == "ENTRY"), "watch": sum(1 for d in out_rows if d["sig"] == "WATCH"),
                         "secs": round(time.time() - t0)})
     return res

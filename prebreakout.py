@@ -7,6 +7,7 @@ It has its own files, so it never touches the original watch:
   prebreakout.json        what the page shows (private data repo)
   prebreakout_state.json  its own state, reset every day
   momentum_signals.json   the first Watch and first Entry per stock per day (shared with momentum_v2.py's outcome step)
+  momentum_snaps.json     every shortlisted stock every 15 minutes with its own 60-minute result (the learning set), momentum_snapmodel.json the model fitted on it
   momentum_sigmodel.json  the learned chances (needs 300 finished signals)
 The original momentum.py steps back from V2 while this runner is alive (prebreakout.json newer than 20 minutes)."""
 import os, sys, json, time, subprocess, datetime as dt
@@ -109,7 +110,7 @@ def push(msg="prebreakout"):
     """Commit this runner's own files to the private data repo and push (retries; never stops the loop)."""
     if not os.path.isdir(os.path.join(DATA, ".git")):
         return True
-    files = [f for f in (PRE_FILE, STATE_FILE, V.SIG_FILE, V.SIGMODEL_FILE, "push.json") if os.path.exists(p(f))]
+    files = [f for f in (PRE_FILE, STATE_FILE, V.SIG_FILE, V.SIGMODEL_FILE, V.SNAP_FILE, V.SNAPMODEL_FILE, "push.json") if os.path.exists(p(f))]
     run = lambda *a: subprocess.run(["git", "-C", DATA, *a], capture_output=True, text=True, timeout=90)
     try:
         run("config", "user.name", "github-actions[bot]")
@@ -143,6 +144,13 @@ def settle_outcomes(today):
         m = V.fit_sig_model(sigs)
         M.save(p(V.SIGMODEL_FILE), m)
         print("signal outcomes filled:", n, "| resolved signals:", m.get("n"), "| learned chances shown:", m.get("ok"))
+        try:
+            ns, snaps = V.fill_snap_outcomes(p(V.SNAP_FILE), today, max_pairs=40)
+            m3 = V.fit_snap_model(snaps)
+            M.save(p(V.SNAPMODEL_FILE), m3)
+            print("snapshot outcomes filled:", ns, "| resolved snapshots:", m3.get("n"), "| +3%/-2% model shown:", m3.get("ok"))
+        except Exception as ex:
+            print("snapshot outcomes skipped:", ex)
         return m
     except Exception as ex:
         print("signal outcomes skipped:", ex)
@@ -155,10 +163,14 @@ def main():
     t_end = t_start + LOOP_MIN * 60
     now = now_utc()
     today = now.astimezone(M.ET).date().isoformat()
+    if M.early_close(now.astimezone(M.ET).date()):
+        print("early-close day: the pre-breakout layer is off (the session is too short to judge an hour of results)")
+        return
     state = M.load(p(STATE_FILE), {})
     if state.get("day") != today:
         state = {"day": today, "v2": {}, "news": {}}
     sigmodel = settle_outcomes(today)
+    snapmodel = M.load(p(V.SNAPMODEL_FILE), {})
     lvc, rows_by_t, uni_by_t = {}, {}, {}
     info, cache = {}, {}
     last_full, last_push = 0.0, time.time()
@@ -200,7 +212,7 @@ def main():
                 v1rows = {r["t"]: r for r in (M.load(p("momentum.json"), {}) or {}).get("rows", [])}
                 uni = universe(sess, today, v1rows)
                 uni_by_t = {u["t"]: u for u in uni}
-                res = V.process(uni, list(v1rows.values()), sess, now, state, lvc, levels_for, bars_fn=bars_fn, sigmodel=sigmodel, budget_s=100, prefetch=prefetch)
+                res = V.process(uni, list(v1rows.values()), sess, now, state, lvc, levels_for, bars_fn=bars_fn, sigmodel=sigmodel, snapmodel=snapmodel, budget_s=100, prefetch=prefetch)
                 if flag["throttle"]:
                     raise Throttle(flag["throttle"])
                 if res["info"].get("ok") or res["info"].get("skipped") is None:
@@ -212,7 +224,7 @@ def main():
                 if not sub:
                     res = {"rows": [], "alerts": [], "signals": [], "info": {}}
                 else:
-                    res = V.process(sub, [], sess, now, state, lvc, levels_for, bars_fn=bars_fn, sigmodel=sigmodel, budget_s=40, prefetch=prefetch)
+                    res = V.process(sub, [], sess, now, state, lvc, levels_for, bars_fn=bars_fn, sigmodel=sigmodel, snapmodel=snapmodel, budget_s=40, prefetch=prefetch)
                     if flag["throttle"]:
                         raise Throttle(flag["throttle"])
                     if res["info"].get("ok"):
@@ -221,6 +233,7 @@ def main():
                             r["v1"] = r["v1"] or (old or {}).get("v1")
                             rows_by_t[r["t"]] = r
             log_signals(res["signals"])
+            V.append_snaps(p(V.SNAP_FILE), res.get("snaps") or [])
             if res["alerts"]:
                 try:
                     M.send_alerts(res["alerts"])
@@ -244,7 +257,7 @@ def main():
         out = {"asof": now.isoformat(), "session": sess,
                "loop": {"cycle": cycle, "interval": interval, "throttled": throttle_n, "full_asof": (now - dt.timedelta(seconds=round(t0 - last_full))).isoformat(), "started": dt.datetime.fromtimestamp(t_start, UTC).isoformat()},
                "v2rows": rows, "v2info": dict(info, ok=bool(info.get("ok")), asof=now.isoformat()),
-               "v2prog": {"n": sigmodel.get("n", 0), "need": V.SIG_MIN, "ok": bool(sigmodel.get("ok"))}, "v2stats": V.signal_stats(sigs)}
+               "v2prog": {"n": sigmodel.get("n", 0), "need": V.SIG_MIN, "ok": bool(sigmodel.get("ok"))}, "v2stats": V.signal_stats(sigs), "v2snap": V.snap_progress(snapmodel)}
         M.save(p(PRE_FILE), out)
         M.save(p(STATE_FILE), state)
         if time.time() - last_push >= PUSH_EVERY:

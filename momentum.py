@@ -27,6 +27,8 @@ MIN_RVOL = 3.0                          # relative volume (today's volume agains
 MIN_DOLLAR = 100_000                    # dollars traded so far today (50,000 in pre-market and after-hours)
 ALERT_SCORE = 55                        # push alert when a stock first reaches this score today
 KEEP_EVENTS = 3000
+COST_PCT = 2.0                          # assumed spread and slippage per trade when the track record shows an average trade
+CAND_UP = 50                            # candidate rule being paper-tested: regular session and learned up odds of 50 or more. Fixed on Dec 28 2026; judge it around mid-January, do not tune it.
 CONT_PCT = 20.0                         # "continued": the stock traded 20% above the price where it was first flagged (rest of day or next day)
 FADE_PCT = -10.0                        # "faded": next day close is 10% or more below the flag price
 TOP = 40
@@ -70,19 +72,37 @@ def out_ok(e):
     return bool(o) and o.get("close1") is not None and o.get("close1") == o.get("close1") and o.get("high") is not None
 
 
+# NYSE calendar (the US stock market is shut on these weekdays, and closes at 1:00 PM Eastern on the early-close days).
+# Extend this list each December. Without it the scanner logs stale data on holidays.
+NYSE_HOLIDAYS = {dt.date.fromisoformat(x) for x in (
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24")}
+NYSE_EARLY_CLOSE = {dt.date.fromisoformat(x) for x in ("2026-11-27", "2026-12-24", "2027-11-26")}
+
+
+def early_close(d):
+    return d in NYSE_EARLY_CLOSE
+
+
 def session(now=None):
     n = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ET)
-    if n.weekday() >= 5:
+    if n.weekday() >= 5 or n.date() in NYSE_HOLIDAYS:
         return "closed"
     t = n.time()
+    early = n.date() in NYSE_EARLY_CLOSE
+    bell, last = (dt.time(13, 0), dt.time(17, 0)) if early else (dt.time(16, 0), dt.time(20, 0))
     if dt.time(4, 0) <= t < dt.time(9, 30):
         return "pre"
-    if dt.time(9, 30) <= t < dt.time(16, 0):
+    if dt.time(9, 30) <= t < bell:
         return "regular"
-    if dt.time(16, 0) <= t < dt.time(20, 0):
+    if bell <= t < last:
         return "post"
     return "closed"
 
+
+
+if v2 is not None:
+    v2.SESSION_HOOK = lambda n: session(n)      # holidays and early closes for the pre-breakout layer too
 
 def gate():
     forced = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("RUN_SOURCE") != "external"
@@ -536,7 +556,18 @@ def summarize(log):
     by_bias = sorted([{"k": k, "n": len(v), "cont": pct([x["out"]["cont"] for x in v]), "fade": pct([x["out"]["fade"] for x in v]),
                        "r1": pct([x["out"]["r1_hit"] for x in v if "r1_hit" in x["out"]]),
                        "s1": pct([x["out"]["s1_held"] for x in v if "s1_held" in x["out"]])} for k, v in bg.items()], key=lambda z: z["k"])
-    return {"n": len(done), "pending": len(log) - len(done), "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
+    trade = lambda e: (10.0 if (e["out"].get("high") or 0) >= 10 else e["out"]["close1"]) - COST_PCT       # buy at the flag, sell at +10% or the next close, minus assumed costs
+    od = [e for e in done if e.get("odds") and e["odds"].get("fade") is not None and e["out"].get("close1") is not None]
+    def tstat(v):
+        t = [trade(x) for x in v]
+        return {"n": len(v), "avg": round(sum(t) / len(t), 1) if t else None, "win": pct([a > 0 for a in t]), "hit10": pct([(x["out"].get("high") or 0) >= 10 for x in v]),
+                "fade": pct([x["out"]["fade"] for x in v])}
+    by_risk = [dict(k=k, **tstat(v)) for k, v in (("Low (under 20%)", [e for e in od if e["odds"]["fade"] < 20]),
+                                                    ("Medium (20 to 39%)", [e for e in od if 20 <= e["odds"]["fade"] < 40]),
+                                                    ("High (40% or more)", [e for e in od if e["odds"]["fade"] >= 40])) if v]
+    cand_rows = [e for e in od if (e.get("sess") or "regular") == "regular" and (e["odds"].get("up") or 0) >= CAND_UP]
+    return {"n": len(done), "pending": len(log) - len(done), "by_risk": by_risk, "cand": tstat(cand_rows) if cand_rows else None, "cost_pct": COST_PCT, "cand_up": CAND_UP,
+            "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
             "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias,
             "by_lean": grp(lambda e: "3 and above" if e["lean"] >= 3 else "1 to 3" if e["lean"] >= 1 else "-2 to 1" if e["lean"] > -2 else "below -2",
                            [e for e in done if e.get("lean") is not None]),
@@ -1089,17 +1120,21 @@ def main():
             s0["lean"], s0["own"], s0["prior"] = pts, r["own"], r.get("prior")
     held = update_held(sess, today, lvc, {r["t"]: r for r in rows}, own)
     v2res, sigmodel = {"rows": [], "alerts": [], "signals": [], "info": None}, {}
-    if v2 is not None and pre_loop_active():
+    if v2 is not None and early_close(now.astimezone(ET).date()):
+        v2res["info"] = {"ok": False, "skipped": "early-close day", "asof": now.isoformat()}
+    elif v2 is not None and pre_loop_active():
         v2res["info"] = {"ok": False, "skipped": "the pre-breakout loop is running", "asof": now.isoformat()}
         print("V2 left to the pre-breakout loop")
     elif v2 is not None:
         try:
             sigmodel = load(os.path.join(DATA, v2.SIGMODEL_FILE), {})
+            snapmodel = load(os.path.join(DATA, v2.SNAPMODEL_FILE), {})
             def _levels_for(ts):
                 got = fetch_bars(ts, LV_BARS)
                 for t in ts:
                     lvc[t] = raw_levels(got.get(t), today) or {}
-            v2res = v2.process(uni, rows, sess, now, state, lvc, _levels_for, sigmodel=sigmodel)
+            v2res = v2.process(uni, rows, sess, now, state, lvc, _levels_for, sigmodel=sigmodel, snapmodel=snapmodel)
+            v2.append_snaps(os.path.join(DATA, v2.SNAP_FILE), v2res.get("snaps") or [])
             if v2res["signals"]:                                           # first WATCH and first ENTRY of the day, logged separately
                 sp = os.path.join(DATA, v2.SIG_FILE)
                 sl = load(sp, [])
@@ -1117,6 +1152,7 @@ def main():
            "v2rows": v2res["rows"], "v2info": v2res["info"],
            "v2stats": (v2.signal_stats(load(os.path.join(DATA, v2.SIG_FILE), [])) if v2 is not None else None),
            "v2prog": ({"n": sigmodel.get("n", 0), "need": v2.SIG_MIN, "ok": bool(sigmodel.get("ok"))} if v2 is not None else None),
+           "v2snap": (v2.snap_progress(load(os.path.join(DATA, v2.SNAPMODEL_FILE), {})) if v2 is not None else None),
            "odds_info": ({"n": model["n"], "up": (model.get("up") or {}).get("base") if model.get("ok_up") else None, "fade": (model.get("fade") or {}).get("base") if model.get("ok_fade") else None} if model.get("ok") else None)}
     save(os.path.join(DATA, "momentum.json"), out)
     try:
@@ -1181,6 +1217,12 @@ def fill_outcomes():
             cur["v2stats"], cur["v2prog"] = v2.signal_stats(sigs), {"n": m2.get("n", 0), "need": v2.SIG_MIN, "ok": bool(m2.get("ok"))}
             save(os.path.join(DATA, "momentum.json"), cur)
             print("V2 signal outcomes filled:", nn, "| resolved signals:", m2.get("n"), "| probabilities shown:", m2.get("ok"))
+            ns, snaps = v2.fill_snap_outcomes(os.path.join(DATA, v2.SNAP_FILE), today)
+            m3 = v2.fit_snap_model(snaps)
+            save(os.path.join(DATA, v2.SNAPMODEL_FILE), m3)
+            cur["v2snap"] = v2.snap_progress(m3)
+            save(os.path.join(DATA, "momentum.json"), cur)
+            print("V2 snapshot outcomes filled:", ns, "| resolved snapshots:", m3.get("n"), "| +3%/-2% model shown:", m3.get("ok"))
         except Exception as ex:
             print("V2 outcomes skipped:", ex)
     try:
