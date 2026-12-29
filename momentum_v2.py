@@ -693,7 +693,7 @@ def append_snaps(path, new):
 def snap_progress(m):
     m = m or {}
     t = m.get("tp3") or {}
-    return {"n": m.get("n", 0), "need": SNAP_MIN, "ok": bool(m.get("ok")), "auc": t.get("auc"), "auc_new": t.get("auc_new_stocks"), "base": t.get("base"), "top10": t.get("top10"), "label": "+3% before -2% in an hour"}
+    return {"n": m.get("n", 0), "need": SNAP_MIN, "ok": bool(m.get("ok")), "auc": t.get("auc"), "auc_new": t.get("auc_new_stocks"), "base": t.get("base"), "top10": t.get("top10"), "label": "+3% before -2% in an hour", "by_kind": m.get("by_kind")}
 
 
 def snap_outcome(sn, bars):
@@ -744,6 +744,12 @@ def fit_snap_model(snaps):
     rows = [s for s in snaps if (s.get("out") or {}).get("full60")]
     rows.sort(key=lambda s: s["seen_end"])
     info = {"asof": dt.datetime.now(ET).isoformat(), "n": len(rows), "need": SNAP_MIN, "ok": False}
+    kinds = {}
+    for k in ("ENTRY", "WATCH", "NONE"):                    # do Watch and Entry snapshots do better than shortlisted stocks without a signal? (the pre-breakout version of the unflagged comparison)
+        g = [x for x in rows if x.get("kind") == k]
+        if g:
+            kinds[k] = {"n": len(g), "tp3": round(100 * sum(1 for x in g if x["out"]["tp3"]) / len(g), 1), "dn2": round(100 * sum(1 for x in g if x["out"].get("dn2")) / len(g), 1)}
+    info["by_kind"] = kinds
     if len(rows) < SNAP_MIN:
         return info
     days = sorted({s["day"] for s in rows})

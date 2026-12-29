@@ -32,6 +32,7 @@ CAND_UP = 50                            # candidate rule being paper-tested: reg
 CONT_PCT = 20.0                         # "continued": the stock traded 20% above the price where it was first flagged (rest of day or next day)
 FADE_PCT = -10.0                        # "faded": next day close is 10% or more below the flag price
 TOP = 40
+DUMP_PEAK, DUMP_OFF, DUMP_SCORE_CAP = 40.0, 25.0, 30   # "rallied then dumped": peak +40% or more today and now 25% or more below the day's high; such a stock is not ranked as a live mover
 
 
 def load(path, default):
@@ -104,6 +105,63 @@ def session(now=None):
 if v2 is not None:
     v2.SESSION_HOOK = lambda n: session(n)      # holidays and early closes for the pre-breakout layer too
 
+def mins_since_open(now):
+    """Minutes after the 9:30 AM Eastern open (negative before it, above 390 after the close)."""
+    n = now.astimezone(ET)
+    return round((n.hour * 60 + n.minute) - 570)
+
+
+def spread_pct(bid, ask):
+    try:
+        if bid and ask and ask >= bid > 0:
+            return round((ask - bid) / ((ask + bid) / 2) * 100, 2)
+    except Exception:
+        pass
+    return None
+
+
+CTL_FILE, CTL_KEEP, CTL_NEAR, CTL_RANDOM = "momentum_control.json", 3000, 15, 20
+
+
+def sample_control(uni, rows, sess, now, state):
+    """Once a day (regular session, after 10:00 ET), logs stocks that were NOT flagged, to be judged exactly like the flags:
+    near misses (failed one rule only) and random look-alikes (same price band, real trading, no flag). If the flagged stocks do not beat these, the flags have no skill."""
+    et = now.astimezone(ET)
+    day = et.date().isoformat()
+    if sess != "regular" or et.time() < dt.time(10, 0) or state.get("ctl_day") == day:
+        return 0
+    import random
+    flagged = {r["t"] for r in rows}
+    near, pool = [], []
+    for u in uni:
+        if u["t"] in flagged or u["vol"] * u["p"] < MIN_DOLLAR:
+            continue
+        w = why_not(u, sess)
+        base = {"t": u["t"], "day": day, "ts": now.isoformat(), "p": round(u["p"], 4), "chg": round(u["chg"], 1), "rvol": round(u["rvol"], 1),
+                "vol": int(u["vol"]), "sess": sess, "mkt": state.get("mkt")}
+        if len(w) == 1:
+            near.append(dict(base, kind="near", why=w[0][:90]))
+        elif not w or u["rvol"] >= 1.5:
+            pool.append(dict(base, kind="control"))
+    near.sort(key=lambda x: -(x["rvol"] * max(x["chg"], 1)))
+    rnd = random.Random(day)
+    pick = near[:CTL_NEAR] + rnd.sample(pool, min(CTL_RANDOM, len(pool)))
+    path = os.path.join(DATA, CTL_FILE)
+    cur = load(path, [])
+    save(path, (cur + pick)[-CTL_KEEP:])
+    state["ctl_day"] = day
+    return len(pick)
+
+
+def fetch_market(sess):
+    """Today's move of the small-cap index fund (IWM) and the Nasdaq-100 fund (QQQ), so a flag that only rode a strong market is not counted as skill."""
+    out = {}
+    for u in fetch_universe(sess, names=["IWM", "QQQ"]):
+        if u["t"] in ("IWM", "QQQ"):
+            out[u["t"]] = round(u["chg"], 2)
+    return out or None
+
+
 def gate():
     forced = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("RUN_SOURCE") != "external"
     run = session() != "closed" or forced
@@ -157,7 +215,7 @@ def fetch_universe(sess, names=None, gainers=False):
     import requests
     base_cols = ["name", "close", "change", "volume", "relative_volume_10d_calc", "average_volume_10d_calc", "float_shares_outstanding",
                  "market_cap_basic", "premarket_change", "premarket_volume", "postmarket_change", "postmarket_volume"]
-    chain = [["Perf.W", "open", "average_volume_90d_calc", "bid", "ask"], ["Perf.W", "open", "average_volume_90d_calc"], ["Perf.W", "open"], []]        # extras are optional: if the scanner refuses one, retry with fewer
+    chain = [["Perf.W", "open", "average_volume_90d_calc", "bid", "ask", "high"], ["Perf.W", "open", "average_volume_90d_calc", "bid", "ask"], ["Perf.W", "open", "average_volume_90d_calc"], ["Perf.W", "open"], []]        # extras are optional: if the scanner refuses one, retry with fewer
     if gainers:
         sort_by = {"pre": "premarket_change", "post": "postmarket_change"}.get(sess, "change")
         vol_f = {"pre": "premarket_volume", "post": "postmarket_volume"}.get(sess, "volume")
@@ -216,7 +274,7 @@ def fetch_universe(sess, names=None, gainers=False):
         copen = (price / opn - 1) * 100 if sess == "regular" and opn and opn > 0 else None
         rows.append({"t": t, "p": price, "chg": float(chg or 0), "vol": float(vol or 0), "rvol": float(rvol or 0),
                      "flt": flt, "fsrc": "tradingview" if flt else None, "mc": mc, "avg": avg, "wk": d.get("Perf.W"), "copen": copen,
-                     "bid": d.get("bid"), "ask": d.get("ask")})
+                     "bid": d.get("bid"), "ask": d.get("ask"), "dayhi": d.get("high") if sess == "regular" else None, "prev": float(d["close"]) / (1 + float(d.get("change") or 0) / 100) if sess == "regular" and (d.get("change") or 0) > -99 else None})
     return rows
 
 
@@ -234,7 +292,8 @@ def evaluate(rows, sess):
         out.append({"t": r["t"], "p": round(r["p"], 4), "chg": round(r["chg"], 1), "rvol": round(r["rvol"], 1), "vol": int(r["vol"]),
                     "dollar": int(dollar), "flt": r.get("flt"), "turn": round(turn, 0) if turn is not None else None, "mc": r.get("mc"),
                     "score": sc, "stage": st, "wk": r.get("wk"),
-                    "copen": round(r["copen"], 1) if r.get("copen") is not None else None, "avg": r.get("avg"), "fsrc": r.get("fsrc")})
+                    "copen": round(r["copen"], 1) if r.get("copen") is not None else None, "avg": r.get("avg"), "fsrc": r.get("fsrc"),
+                    "dayhi": r.get("dayhi"), "prev": r.get("prev"), "bid": r.get("bid"), "ask": r.get("ask")})
     out.sort(key=lambda x: -x["score"])
     return out
 
@@ -350,6 +409,9 @@ def apply_continuation(rows, hist, sess, peaks=None):
     for r in rows:
         pk = (peaks or {}).get(r["t"]) or {}
         pkc, hp = max(pk.get("chg", r["chg"]), r["chg"]), max(pk.get("p", r["p"]), r["p"])
+        if r.get("dayhi") and r.get("prev") and r["dayhi"] >= r["p"] * 0.999:          # the scanner's own day high is exact; the 15-minute readings can miss a spike
+            hp = max(hp, r["dayhi"])
+            pkc = max(pkc, (r["dayhi"] / r["prev"] - 1) * 100)
         r["pk"] = round(pkc, 1)
         r["off"] = round((hp - r["p"]) / hp * 100, 1) if hp else 0.0
         wk = r.get("wk")
@@ -357,6 +419,8 @@ def apply_continuation(rows, hist, sess, peaks=None):
         r["prior"] = round(prior) if prior is not None else None
         bonus, notes = continuation(hist.get(r["t"]), sess)
         r["flow"] = bonus if notes else None
+        if pkc >= DUMP_PEAK and r["off"] >= DUMP_OFF:                       # rallied, then dumped: today's change alone would hide the run
+            r["dump"] = {"pk": round(pkc), "off": round(r["off"])}
         why = None
         if r["stage"] != "Extended":
             if pkc >= 150:
@@ -379,6 +443,9 @@ def apply_continuation(rows, hist, sess, peaks=None):
                 pen = min(pen, 25)
                 r["score"] = max(0, r["score"] - pen)
                 r["fade"] = {"pen": pen, "notes": pn}
+            if r.get("dump"):
+                r["score"] = min(r["score"], DUMP_SCORE_CAP)
+                r.setdefault("fade", {"pen": 0, "notes": []})["notes"].append(f"rallied to +{r['dump']['pk']}% then dropped {r['dump']['off']}% from the high")
             continue
         if why:
             r["post"] = why
@@ -412,6 +479,7 @@ def roll_day(state, today):
                     "s1": s.get("s1"), "r1": s.get("r1"), "bias": s.get("bias"),
                     "raw": s.get("raw"), "c": s.get("c"), "lean": s.get("lean"), "own": s.get("own"), "prior": s.get("prior"), "copen": s.get("copen"), "burst": s.get("burst"),
                     "pk": (s.get("c") or {}).get("pk"), "odds": s.get("odds"),
+                    "pk0": s.get("pk0"), "off0": s.get("off0"), "dump0": s.get("dump0"), "mins": s.get("mins"), "spread": s.get("spread"), "mkt": s.get("mkt"), "cat": s.get("cat"),
                     **({"brk": s.get("brk1") or "none"} if s.get("lvd") else {}), "pre": s.get("pre")})        # raw = uncapped score at first flag; c = latest reading of the day (score, bonus, notes, day high, volume)
     save(os.path.join(DATA, "momentum_log.json"), log[-KEEP_EVENTS:])
     return {"day": today, "seen": {}}
@@ -420,15 +488,17 @@ def roll_day(state, today):
 # ---------- learned odds: refitted from the log every day ----------
 ODDS_MIN_ROWS = 300              # no odds are shown until the log has this many finished outcomes
 UP_PCT = 10.0                    # "+10% chance": the stock traded 10% above the flag price (same day or next day)
+ODDS_XNAMES = ["peak today so far", "drop from today's high"]    # added Dec 29; used only once 150 finished flags carry them (earlier flags did not log them)
 ODDS_NAMES = ["log relative volume", "change today", "log price", "market open", "after-hours", "Running stage", "Building stage", "log float turnover"]
 
 
-def odds_feats(e, sess=None):
+def odds_feats(e, sess=None, ext=False):
     s = sess or e.get("sess")
     t = min(max(e.get("turn") or 0, 0), 5000)
     return [math.log10(max(float(e.get("rvol") or 1), 1)), min(max(float(e.get("chg") or 0), -20), 150) / 50, math.log10(max(float(e.get("p") or 1), 0.01)),
             1.0 if s == "regular" else 0.0, 1.0 if s == "post" else 0.0, 1.0 if e.get("stage") == "Running" else 0.0,
-            1.0 if e.get("stage") == "Building" else 0.0, math.log10(1 + t)]
+            1.0 if e.get("stage") == "Building" else 0.0, math.log10(1 + t)] + (
+        [min(max(float(e.get("pk0") if e.get("pk0") is not None else max(e.get("chg") or 0, 0)), 0), 300) / 100, min(max(float(e.get("off0") or 0), 0), 60) / 30] if ext else [])
 
 
 def _sig(z):
@@ -460,8 +530,8 @@ def auc(y, sc):
     return win / (len(pos) * len(neg))
 
 
-def _std(rows):
-    X = [odds_feats(e) for e in rows]
+def _std(rows, ext=False):
+    X = [odds_feats(e, ext=ext) for e in rows]
     k = len(X[0])
     mu = [sum(x[j] for x in X) / len(X) for j in range(k)]
     sd = [max((sum((x[j] - mu[j]) ** 2 for x in X) / len(X)) ** 0.5, 1e-6) for j in range(k)]
@@ -480,16 +550,17 @@ def fit_odds(log):
     test = [e for e in rows if e["day"] == days[-1]]
     train = [e for e in rows if e["day"] != days[-1]]
     hold = len(test) >= 40 and len(train) >= 200
-    X, mu, sd = _std(rows)
+    ext = sum(1 for e in rows if e.get("off0") is not None) >= 150
+    X, mu, sd = _std(rows, ext)
     Xs = [[(v - m) / s for v, m, s in zip(x, mu, sd)] for x in X]
-    info.update({"ok": True, "names": ODDS_NAMES, "mu": mu, "sd": sd, "test_day": days[-1] if hold else None})
+    info.update({"ok": True, "names": ODDS_NAMES + (ODDS_XNAMES if ext else []), "mu": mu, "sd": sd, "test_day": days[-1] if hold else None})
     for k, f in tg.items():
         y = [f(e) for e in rows]
         a = None
         if hold:
-            Xt, mut, sdt = _std(train)
+            Xt, mut, sdt = _std(train, ext)
             w0, b0 = fit_logit([[(v - m) / s for v, m, s in zip(x, mut, sdt)] for x in Xt], [f(e) for e in train])
-            xt = [[(v - m) / s for v, m, s in zip(odds_feats(e), mut, sdt)] for e in test]
+            xt = [[(v - m) / s for v, m, s in zip(odds_feats(e, ext=ext), mut, sdt)] for e in test]
             a = auc([f(e) for e in test], [b0 + sum(wj * xj for wj, xj in zip(w0, x)) for x in xt])
         w, b = fit_logit(Xs, y)
         info[k] = {"w": [round(v, 4) for v in w], "b": round(b, 4), "base": round(100 * sum(y) / len(y), 1), "auc": round(a, 2) if a is not None else None}
@@ -503,7 +574,7 @@ def apply_odds(rows, model, sess):
         r["odds"] = None
         if not model or not model.get("ok"):
             continue
-        f = [(v - m) / s for v, m, s in zip(odds_feats({"rvol": r["rvol"], "chg": r["chg"], "p": r["p"], "turn": r.get("turn"), "stage": r["stage"]}, sess), model["mu"], model["sd"])]
+        f = [(v - m) / s for v, m, s in zip(odds_feats({"rvol": r["rvol"], "chg": r["chg"], "p": r["p"], "turn": r.get("turn"), "stage": r["stage"], "pk0": r.get("pk"), "off0": r.get("off")}, sess, ext=len(model["mu"]) > len(ODDS_NAMES)), model["mu"], model["sd"])]
         o = {}
         for k in ("up", "fade"):
             m = model.get(k)
@@ -533,7 +604,7 @@ def send_alerts(alerts):
         save(os.path.join(DATA, "push.json"), {"subs": subs})
 
 
-def summarize(log):
+def summarize(log, ctl=None):
     """Win rates by stage and by relative volume, from events that already have an outcome."""
     done = [e for e in log if out_ok(e)]
     def grp(keyf, src=None):
@@ -566,7 +637,8 @@ def summarize(log):
                                                     ("Medium (20 to 39%)", [e for e in od if 20 <= e["odds"]["fade"] < 40]),
                                                     ("High (40% or more)", [e for e in od if e["odds"]["fade"] >= 40])) if v]
     cand_rows = [e for e in od if (e.get("sess") or "regular") == "regular" and (e["odds"].get("up") or 0) >= CAND_UP]
-    return {"n": len(done), "pending": len(log) - len(done), "by_risk": by_risk, "cand": tstat(cand_rows) if cand_rows else None, "cost_pct": COST_PCT, "cand_up": CAND_UP,
+    extra = verify_stats(done, ctl or [], trade, tstat)
+    return {"n": len(done), "pending": len(log) - len(done), **extra, "by_risk": by_risk, "cand": tstat(cand_rows) if cand_rows else None, "cost_pct": COST_PCT, "cand_up": CAND_UP,
             "by_stage": grp(lambda e: e["stage"]), "by_rvol": grp(rb),
             "by_session": grp(lambda e: e.get("sess") or "regular"), "by_bias": by_bias,
             "by_lean": grp(lambda e: "3 and above" if e["lean"] >= 3 else "1 to 3" if e["lean"] >= 1 else "-2 to 1" if e["lean"] > -2 else "below -2",
@@ -575,6 +647,66 @@ def summarize(log):
                           else "Broke, volume unknown", [e for e in done if e.get("brk")]),
             "by_pre": grp(lambda e: "Steady and tight" if e["pre"]["steady"] and e["pre"]["side"] else "Steady, not tight" if e["pre"]["steady"]
                           else "Tight, uneven" if e["pre"]["side"] else "Uneven and wide", [e for e in done if e.get("pre")])}
+
+
+def verify_stats(done, ctl, trade, tstat):
+    """The fixed scorecard and the checks that tell us whether the flags have any skill: flags against unflagged stocks, results by week, by time of day,
+    by market tone, by headline, the path after the flag (did it spike and give it back) and the next morning's gap."""
+    pct = lambda a: round(100 * sum(a) / len(a)) if a else None
+    med = lambda v: round(sorted(v)[len(v) // 2], 1) if v else None
+    ok_ctl = [e for e in ctl if out_ok(e)]
+    rnd = [e for e in ok_ctl if e.get("kind") == "control"]
+    near = [e for e in ok_ctl if e.get("kind") == "near"]
+    tm = lambda e: ((dt.datetime.fromisoformat(e["ts"]).astimezone(ET).hour * 60 + dt.datetime.fromisoformat(e["ts"]).astimezone(ET).minute) - 570) if e.get("ts") else None
+    def week(e):
+        d = dt.date.fromisoformat(e["day"])
+        return (d - dt.timedelta(days=d.weekday())).isoformat()
+    def tstat2(v):
+        t = [trade(x) for x in v]
+        return {"n": len(v), "avg": round(sum(t) / len(t), 1) if t else None, "win": pct([a > 0 for a in t]), "hit10": pct([(x["out"].get("high") or 0) >= 10 for x in v]),
+                "fade": pct([x["out"]["fade"] for x in v])}
+    flag_t, rnd_t = tstat2(done), (tstat2(rnd) if rnd else None)
+    score = {"rule": "Buy at the flag price, sell at +10% if it gets there, otherwise at the next close, minus the assumed cost.", "cost": COST_PCT, "flags": flag_t,
+             "random": rnd_t, "near": tstat2(near) if near else None,
+             "edge": round(flag_t["avg"] - rnd_t["avg"], 1) if rnd_t and rnd_t["n"] >= 30 and flag_t["avg"] is not None and rnd_t["avg"] is not None else None}
+    wk = {}
+    for e in done:
+        wk.setdefault(week(e), []).append(e)
+    wk_c = {}
+    for e in rnd:
+        wk_c.setdefault(week(e), []).append(e)
+    score["by_week"] = [{"k": k, **tstat2(v), "ctl": (tstat2(wk_c[k])["avg"] if k in wk_c else None)} for k, v in sorted(wk.items())]
+    def bucket_time(m):
+        return None if m is None else "Pre-market" if m < 0 else "First 30 minutes" if m < 30 else "Rest of morning" if m < 120 else "Midday" if m < 300 else "Last 90 minutes" if m < 390 else "After hours"
+    groups = {}
+    for e in done:
+        b = bucket_time(e.get("mins") if e.get("mins") is not None else tm(e))
+        if b:
+            groups.setdefault(b, []).append(e)
+    order = ["Pre-market", "First 30 minutes", "Rest of morning", "Midday", "Last 90 minutes", "After hours"]
+    by_time = [{"k": k, **tstat2(groups[k])} for k in order if k in groups]
+    mk = {}
+    for e in done:
+        iw = (e.get("mkt") or {}).get("IWM")
+        if iw is not None:
+            mk.setdefault("Small caps up on the day" if iw >= 0 else "Small caps down on the day", []).append(e)
+    by_mkt = [{"k": k, **tstat2(v)} for k, v in sorted(mk.items())]
+    cats = {}
+    for e in done:
+        if e.get("cat"):
+            cats.setdefault(e["cat"], []).append(e)
+    by_cat = [{"k": k, **tstat2(v)} for k, v in sorted(cats.items(), key=lambda kv: -len(kv[1])) if len(v) >= 3][:8]
+    pa = [e["out"]["path"] for e in done if e["out"].get("path")]
+    reach = [p for p in pa if p["pk"] >= 10]
+    path = {"n": len(pa), "reach10": pct([p["pk"] >= 10 for p in pa]), "gave_back": pct([p["rt"] for p in reach]) if reach else None, "n_reach": len(reach),
+            "med_peak": med([p["pk"] for p in pa]), "med_min": med([p["pk_min"] for p in pa]), "med_dip": med([p["dd_pre"] for p in pa]), "med_drop": med([p["dd_post"] for p in pa])} if pa else None
+    dumped = [e for e in done if (e.get("c") or {}).get("pk") is not None and (e.get("c") or {}).get("pk") >= DUMP_PEAK and ((e.get("c") or {}).get("off") or 0) >= DUMP_OFF]
+    peaked = [e for e in done if (e.get("c") or {}).get("pk") is not None and (e.get("c") or {}).get("pk") >= DUMP_PEAK]
+    dump = {"n": len(dumped), "of_peaked": len(peaked), "share": pct([e in dumped for e in peaked]) if peaked else None,
+            "next_fade": pct([e["out"]["fade"] for e in dumped]) if dumped else None, "next_med": med([e["out"]["close1"] for e in dumped]) if dumped else None}
+    gaps = [e["out"]["gap1"] for e in done if e["out"].get("gap1") is not None]
+    gap = {"n": len(gaps), "med": med(gaps), "down5": pct([g <= -5 for g in gaps]), "up5": pct([g >= 5 for g in gaps])} if gaps else None
+    return {"scorecard": score, "by_time": by_time, "by_mkt": by_mkt, "by_cat": by_cat, "path": path, "dump": dump, "gap": gap}
 
 
 # ---------- who holds the stock, and a better guess ----------
@@ -1027,6 +1159,14 @@ def main():
     sq = (load(os.path.join(DATA, "squeeze_list.json"), {}) or {}).get("stocks", {})
     seen = state.setdefault("seen", {})
     hist = state.setdefault("hist", {})
+    try:
+        state["mkt"] = fetch_market(sess) or state.get("mkt")
+    except Exception as ex:
+        print("market context skipped:", ex)
+    try:
+        print("control sample logged:", sample_control(uni, rows, sess, now, state))
+    except Exception as ex:
+        print("control sample skipped:", ex)
     for r in rows:                      # volume pace over the last interval against the stock's normal pace (390 trading minutes a day)
         o = [x for x in (hist.get(r["t"]) or []) if x.get("sess") == sess]
         r["burst"] = None
@@ -1053,7 +1193,9 @@ def main():
         if s is None:
             seen[r["t"]] = {"ts": now.isoformat(), "p": r["p"], "chg": r["chg"], "rvol": r["rvol"], "turn": r["turn"], "flt": r["flt"],
                             "stage": r["stage"], "score": r["score"], "sess": sess, "alerted": False, "copen": r.get("copen"), "burst": r.get("burst"),
-                            "raw": (r.get("cont") or {}).get("raw", r["score"]), "odds": r.get("odds")}
+                            "raw": (r.get("cont") or {}).get("raw", r["score"]), "odds": r.get("odds"),
+                            "pk0": r.get("pk"), "off0": r.get("off"), "dump0": bool(r.get("dump")), "mins": mins_since_open(now),
+                            "spread": spread_pct(r.get("bid"), r.get("ask")), "mkt": state.get("mkt")}
             s = seen[r["t"]]
         ob = hist.get(r["t"]) or []
         s["c"] = {"score": r["score"], "raw": (r.get("cont") or {}).get("raw", r["score"]), "bonus": (r.get("cont") or {}).get("bonus"),
@@ -1143,12 +1285,17 @@ def main():
             if v2res["info"] and v2res["info"].get("ok"):                  # V2 ran: its WATCH and ENTRY alerts replace the original two alerts
                 alerts = [a for a in alerts if not a["id"].startswith(("mom-", "brk-"))] + v2res["alerts"]
             print("V2:", v2res["info"], "| signals logged:", len(v2res["signals"]))
+            for d_ in v2res.get("rows") or []:                              # the headline category (news, offering, nothing found) goes into the flag's log entry
+                s_ = seen.get(d_["t"])
+                c_ = (d_.get("cat") or {}).get("cat") if isinstance(d_.get("cat"), dict) else d_.get("cat")
+                if s_ is not None and c_ and not s_.get("cat"):
+                    s_["cat"] = c_
         except Exception as ex:
             v2res = {"rows": [], "alerts": [], "signals": [], "info": {"ok": False, "error": str(ex)[:120]}}
             print("v2 skipped:", ex)
     log = load(os.path.join(DATA, "momentum_log.json"), [])
     flags = {r["t"]: {"stage": r["stage"], "score": r["score"], "chg": r["chg"], "rvol": r["rvol"], "since": r["since"]} for r in rows}
-    out = {"asof": now.isoformat(), "session": sess, "rows": rows[:TOP], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log),
+    out = {"asof": now.isoformat(), "session": sess, "rows": [{k: v for k, v in r.items() if k not in ("dayhi", "prev", "bid", "ask")} for r in rows[:TOP]], "held": held, "flags": flags, "count": len(rows), "stats": summarize(log),
            "v2rows": v2res["rows"], "v2info": v2res["info"],
            "v2stats": (v2.signal_stats(load(os.path.join(DATA, v2.SIG_FILE), [])) if v2 is not None else None),
            "v2prog": ({"n": sigmodel.get("n", 0), "need": v2.SIG_MIN, "ok": bool(sigmodel.get("ok"))} if v2 is not None else None),
@@ -1164,6 +1311,54 @@ def main():
     print(f"flagged {len(rows)} | new alerts {len(alerts)} | session {sess} | top:", [(r['t'], r['score'], r['stage']) for r in rows[:5]])
 
 
+def path_stats(ts_iso, p, bars):
+    """From the flag minute to the end of that day (1-minute bars): the best price reached, when, the worst dip before the best price,
+    the drop from the best price to the day's lowest later price, and whether a +10% move was given back by the close."""
+    try:
+        t0 = dt.datetime.fromisoformat(ts_iso).astimezone(ET)
+    except Exception:
+        return None
+    w = [b for b in bars if b["ts"] >= t0]
+    if len(w) < 5 or not p:
+        return None
+    i = max(range(len(w)), key=lambda k: w[k]["h"])
+    pk = (w[i]["h"] / p - 1) * 100
+    close = (w[-1]["c"] / p - 1) * 100
+    lo_after = min(b["l"] for b in w[i:])
+    return {"pk": round(pk, 1), "pk_min": round((w[i]["ts"] - t0).total_seconds() / 60), "dd_pre": round((min(b["l"] for b in w[:i + 1]) / p - 1) * 100, 1),
+            "dd_post": round((lo_after / w[i]["h"] - 1) * 100, 1), "close": round(close, 1), "rt": bool(pk >= 10 and close <= 0)}
+
+
+def fill_control():
+    """Outcomes for the unflagged control sample (near misses and random look-alikes), measured exactly like the flags."""
+    import yfinance as yf
+    path = os.path.join(DATA, CTL_FILE)
+    ctl = load(path, [])
+    today = dt.datetime.now(ET).date()
+    n = 0
+    for e in ctl:
+        d0 = dt.date.fromisoformat(e["day"])
+        if (e.get("out") and e["out"].get("close1") is not None) or d0 >= today or d0 < today - dt.timedelta(days=12) or n >= 120:
+            continue
+        try:
+            h = yf.Ticker(e["t"]).history(start=d0.isoformat(), end=(d0 + dt.timedelta(days=8)).isoformat(), interval="1d", auto_adjust=False)
+            h = h.dropna(subset=["Close", "High", "Low"])
+            h = h[h.index.map(lambda x: x.date()) >= d0]
+            if len(h) < 2 or h.index[1].date() >= today:
+                continue
+            p = e["p"]
+            r = lambda x: round((x / p - 1) * 100, 1)
+            hi = max(float(h["High"].iloc[0]), float(h["High"].iloc[1]))
+            c1 = float(h["Close"].iloc[1])
+            e["out"] = {"close0": r(float(h["Close"].iloc[0])), "close1": r(c1), "high": r(hi), "cont": r(hi) >= CONT_PCT, "fade": r(c1) <= FADE_PCT}
+            n += 1
+        except Exception as ex:
+            print("control outcome failed", e["t"], ex)
+    save(path, ctl)
+    print("control outcomes filled:", n)
+    return ctl
+
+
 def fill_outcomes():
     """For each flag from an earlier day: what happened afterwards (needs yfinance).
     Needs two COMPLETE daily bars (flag day and the day after). Half-finished or NaN bars are skipped, and older
@@ -1173,6 +1368,7 @@ def fill_outcomes():
     log = load(path, [])
     today = dt.datetime.now(ET).date()
     n = 0
+    paths = 0
     why = {"waiting": 0, "no_data": 0, "failed": 0}
     shown = 0
     for e in log:
@@ -1195,6 +1391,16 @@ def fill_outcomes():
             close0, close1 = float(h["Close"].iloc[0]), float(h["Close"].iloc[1])
             r = lambda x: round((x / p - 1) * 100, 1)
             e["out"] = {"close0": r(close0), "close1": r(close1), "high": r(hi_rest), "cont": r(hi_rest) >= CONT_PCT, "fade": r(close1) <= FADE_PCT}
+            e["out"]["gap1"] = round((float(h["Open"].iloc[1]) / close0 - 1) * 100, 1) if close0 else None      # next morning's open against the flag-day close
+            e["out"]["lo1"] = r(float(h["Low"].iloc[1]))
+            if paths < 120 and e.get("ts") and v2 is not None:
+                paths += 1
+                try:
+                    ps = path_stats(e["ts"], p, v2.default_day_bars(e["t"], d0))
+                    if ps:
+                        e["out"]["path"] = ps
+                except Exception as ex:
+                    print("path skipped:", e["t"], str(ex)[:60])
             if e.get("r1"):
                 e["out"]["r1_hit"] = float(h["High"].iloc[1]) >= e["r1"]                      # next day reached the first resistance
             if e.get("s1"):
@@ -1205,8 +1411,13 @@ def fill_outcomes():
             print("outcome failed", e["t"], ex)
     print("outcomes not filled:", why, "| records still without a complete outcome:", sum(1 for e in log if not out_ok(e)))
     save(path, log)
+    try:
+        ctl = fill_control()
+    except Exception as ex:
+        ctl = []
+        print("control outcomes skipped:", ex)
     cur = load(os.path.join(DATA, "momentum.json"), {})
-    cur["stats"] = summarize(log)
+    cur["stats"] = summarize(log, ctl)
     save(os.path.join(DATA, "momentum.json"), cur)
     print("outcomes filled:", n, "| total with outcome:", cur["stats"]["n"])
     if v2 is not None and not pre_loop_active():
