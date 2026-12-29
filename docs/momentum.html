@@ -26,7 +26,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <h1>Momentum Watch</h1>
 <div class="sub" id="st">Loading…</div>
 <div class="row"><a class="btn" href="index.html">Screener</a><button id="ref" class="pri">Refresh</button></div>
-<div class="row" style="margin-top:8px"><button id="v3" class="pri">Pre-breakout</button><button id="v1">Moving now</button><button id="v2">Quiet base</button></div>
+<div class="row" style="margin-top:8px"><button id="v1" class="pri">Moving now</button><button id="v3">Pre-breakout</button><button id="v2">Quiet base</button></div>
 <details class="card" id="hd"><summary><b id="hsum">Holdings</b></summary><div id="hbody" style="margin-top:8px"></div></details>
 <details class="card" id="wd"><summary><b>Why wasn't a stock flagged?</b></summary>
 <div class="mut" style="margin:6px 0">Type a ticker you saw on another screener. It shows the reason from the latest run.</div>
@@ -39,14 +39,14 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <div class="row" style="margin-top:8px"><div><div class="mut">Stop loss $</div><input id="bs" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div>
 <div><div class="mut">Take profit $</div><input id="bt" type="number" inputmode="decimal" step="0.001" style="width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit"></div></div>
 <div class="row" style="margin-top:8px"><button id="bsave" class="pri">Save</button><button id="bcancel">Cancel</button></div><div class="mut" id="bmsg" style="margin-top:6px"></div></div>
-<div class="card" id="mvf" style="display:none"><div class="row"><div><div class="mut">Sort by</div><select id="fo"><option value="risk">Lowest fade risk</option><option value="score">Heat score</option></select></div><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Rebound</option><option>Running</option><option>Extended</option></select></div>
+<div class="card" id="mvf"><div class="row"><div><div class="mut">Sort by</div><select id="fo"><option value="risk">Lowest fade risk</option><option value="score">Heat score</option></select></div><div><div class="mut">Stage</div><select id="fs"><option value="all">All stages</option><option>Early</option><option>Building</option><option>Rebound</option><option>Running</option><option>Extended</option></select></div>
 <div><div class="mut">Squeeze screener</div><select id="fq"><option value="all">All</option><option value="on">On the squeeze list</option></select></div>
 <div><div class="mut">Minimum score</div><select id="fm"><option value="0">Any</option><option value="40">40</option><option value="55">55</option><option value="70">70</option></select></div></div></div>
-<div class="card" id="pvf"><div class="row"><div><div class="mut">Signal</div><select id="ps"><option value="all">All</option><option value="ENTRY">Entry</option><option value="WATCH">Watch</option><option value="FAILED">Failed</option></select></div>
+<div class="card" id="pvf" style="display:none"><div class="row"><div><div class="mut">Signal</div><select id="ps"><option value="all">All</option><option value="ENTRY">Entry</option><option value="WATCH">Watch</option><option value="FAILED">Failed</option></select></div>
 <div><div class="mut">Minimum score</div><select id="pm"><option value="0">Any</option><option value="20" selected>20</option><option value="50">50</option><option value="65">65</option><option value="75">75</option></select></div></div>
 <div class="mut" id="pinfo" style="margin-top:6px"></div></div>
-<div id="plist"></div>
-<div id="list" style="display:none"></div>
+<div id="plist" style="display:none"></div>
+<div id="list"></div>
 <div id="blist" style="display:none"></div>
 <details class="card"><summary><b>How Pre-breakout works</b></summary>
 <div class="ln"><b>What it is:</b> A second screener beside Moving now. It looks for stocks that are still early, with volume speeding up and price just under a resistance level, and it separates watching from entering.</div>
@@ -84,7 +84,7 @@ select{width:100%;font:inherit;padding:9px;border:1px solid var(--bd);border-rad
 <details class="card"><summary><b>Track record</b></summary><div class="mut" id="tr" style="margin-top:8px">Loading…</div><div id="trt"></div><div id="trb"></div></details>
 <details class="card"><summary style="font-weight:600">Notes and risks</summary><div class="mut" style="margin-top:6px">This is a watch list, not advice. Many of these stocks fall as fast as they rise, and the spreads can be wide.</div></details>
 <script>
-var $=function(i){return document.getElementById(i)},SYNC={},D=null,B=null,VIEW=3;
+var $=function(i){return document.getElementById(i)},SYNC={},D=null,B=null,VIEW=1;
 try{SYNC=JSON.parse(localStorage.getItem("sq_sync_v1")||"{}")}catch(e){}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function tm(iso){try{return new Date(iso).toLocaleString(undefined,{hour:"numeric",minute:"2-digit",month:"short",day:"numeric"})}catch(e){}
@@ -166,7 +166,7 @@ function render(){
  if($("fo").value==="risk")rows=rows.slice().sort(function(a,b){var fa=a.odds&&a.odds.fade!=null?a.odds.fade:99,fb=b.odds&&b.odds.fade!=null?b.odds.fade:99;return fa-fb||((b.odds&&b.odds.up)||0)-((a.odds&&a.odds.up)||0)});
  var wn=(D.session==="pre"||D.session==="post")?'<div class="card"><b class="y">'+(D.session==="pre"?"Pre-market":"After-hours")+' flags:</b> In the log, stocks flagged '+(D.session==="pre"?"pre-market lost about 10%":"after hours lost about 4%")+' per trade on average (regular session about +0.5%). Treat these as a watch list, not entries.</div>':"";
  $("list").innerHTML=rows.length?wn+rows.map(function(r){var sc=r.score>=70?"g":r.score>=55?"y":"";
-  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span>'+(r.brk?'<span class="badge '+(r.brk.ok===false?"y":"g")+'">Broke level</span>':"")+'</div>'+
+  return '<div class="card"><div class="top"><span class="tk">'+esc(r.t)+'</span><span class="badge '+SC[r.stage]+'">'+esc(r.stage)+'</span>'+(r.dump?'<span class="badge r">Rallied then dumped</span>':"")+(r.brk?'<span class="badge '+(r.brk.ok===false?"y":"g")+'">Broke level</span>':"")+'</div>'+(r.dump?'<div class="ln"><b>Peaked:</b> +'+r.dump.pk+'% today, now '+r.dump.off+'% below the high. Not ranked as a live mover.</div>':"")+
   oddsLine(r)+
   '<div class="ln"><b>Heat score:</b> '+r.score+'/100 <span class="mut">(how hot it is, not how safe: high scores have faded more often)</span></div>'+
   '<div class="ln"><b>Float turnover:</b> '+(r.turn==null?"Unknown":r.turn+"%")+(r.flt?' <span class="mut">('+num(r.flt)+' share float)</span>':"")+'</div>'+
@@ -194,7 +194,17 @@ function render(){
  var rk=function(){var h="";if(s.by_risk&&s.by_risk.length){var p=function(v){return v==null?"-":v+"%"};h+="<h2>By fade risk</h2><table><tr><th>Fade risk</th><th>Flags</th><th>Fell 10%+</th><th>Hit +10%</th><th>Average trade</th></tr>"+s.by_risk.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+p(x.fade)+"</td><td>"+p(x.hit10)+"</td><td>"+(x.avg==null?"-":(x.avg>0?"+":"")+x.avg+"%")+"</td></tr>"}).join("")+"</table><div class='mut'>Average trade: buy at the flag, sell at +10% or the next close, after "+s.cost_pct+"% assumed costs.</div>"}
  if(s.cand){var c=s.cand;h+="<h2>Candidate rule (paper test)</h2><div class='mut'>Regular session and chance of 10% more at "+s.cand_up+"% or higher. Fixed on Dec 28 and not to be tuned; judge it around mid-January.</div><table><tr><th>Flags</th><th>Average trade</th><th>Winning</th><th>Hit +10%</th><th>Fell 10%+</th></tr><tr><td>"+c.n+"</td><td>"+(c.avg>0?"+":"")+c.avg+"%</td><td>"+c.win+"%</td><td>"+c.hit10+"%</td><td>"+c.fade+"%</td></tr></table>"}
  return h};
- $("trt").innerHTML=s.n?rk()+tb(s.by_bias)+t("By lean points",s.by_lean)+t("By level break",s.by_brk)+t("By premarket volume",s.by_pre)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
+ var vr=function(){var h="",p=function(v){return v==null?"-":v+"%"},sg=function(v){return v==null?"-":(v>0?"+":"")+v+"%"};var c=s.scorecard;
+  if(c){var rw=function(n,x){return x?"<tr><td>"+n+"</td><td>"+x.n+"</td><td>"+sg(x.avg)+"</td><td>"+p(x.win)+"</td><td>"+p(x.hit10)+"</td><td>"+p(x.fade)+"</td></tr>":""};
+   h+="<h2>Scorecard (fixed rule)</h2><div class='mut'>"+esc(c.rule)+" Cost assumed: "+c.cost+"%. The flags only show skill if they beat unflagged stocks that look similar.</div><table><tr><th>Group</th><th>Stocks</th><th>Average trade</th><th>Winning</th><th>Hit +10%</th><th>Fell 10%+</th></tr>"+rw("Flagged",c.flags)+rw("Not flagged, similar",c.random)+rw("Near misses (failed one rule)",c.near)+"</table>"+(c.edge!=null?"<div class='mut'><b>Edge over unflagged:</b> "+sg(c.edge)+" per trade</div>":"<div class='mut'>Unflagged comparison group: still collecting (needs 30 results).</div>");
+   if(c.by_week&&c.by_week.length)h+="<h2>By week</h2><table><tr><th>Week starting</th><th>Flags</th><th>Average trade</th><th>Unflagged</th></tr>"+c.by_week.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+sg(x.avg)+"</td><td>"+sg(x.ctl)+"</td></tr>"}).join("")+"</table>"}
+  var g=function(t,a){return a&&a.length?"<h2>"+t+"</h2><table><tr><th>Group</th><th>Flags</th><th>Average trade</th><th>Winning</th><th>Hit +10%</th><th>Fell 10%+</th></tr>"+a.map(function(x){return"<tr><td>"+esc(x.k)+"</td><td>"+x.n+"</td><td>"+sg(x.avg)+"</td><td>"+p(x.win)+"</td><td>"+p(x.hit10)+"</td><td>"+p(x.fade)+"</td></tr>"}).join("")+"</table>":""};
+  h+=g("By time of flag",s.by_time)+g("By market tone",s.by_mkt)+g("By headline",s.by_cat);
+  var d=s.dump;if(d&&d.of_peaked)h+="<h2>Rallied then dumped</h2><div class='mut'>Of "+d.of_peaked+" flags that peaked +40% or more, "+d.n+" ("+p(d.share)+") ended the day 25% or more below the high. Those closed 10%+ lower the next day "+p(d.next_fade)+" of the time; typical next close "+sg(d.next_med)+" from the flag price.</div>";
+  var a=s.path;if(a)h+="<h2>What happens after the flag</h2><div class='mut'>"+a.n+" flags with minute-by-minute results. "+p(a.reach10)+" reached +10% after the flag"+(a.gave_back!=null?"; of those "+p(a.gave_back)+" were back at or below the flag price by the close":"")+". Typical best gain "+sg(a.med_peak)+" after "+a.med_min+" minutes, with a worst dip of "+sg(a.med_dip)+" before it and a drop of "+sg(a.med_drop)+" from the best price afterwards.</div>";
+  var q=s.gap;if(q)h+="<h2>Next morning's gap</h2><div class='mut'>Typical open against the flag-day close "+sg(q.med)+". Gapped down 5%+: "+p(q.down5)+". Gapped up 5%+: "+p(q.up5)+" ("+q.n+" flags).</div>";
+  return h};
+ $("trt").innerHTML=s.n?vr()+rk()+tb(s.by_bias)+t("By lean points",s.by_lean)+t("By level break",s.by_brk)+t("By premarket volume",s.by_pre)+t("By stage",s.by_stage)+t("By relative volume",s.by_rvol)+t("By session",s.by_session):""}
 
 var SGC={ENTRY:"g",WATCH:"y",FAILED:"r"},SGN={ENTRY:"Entry signal",WATCH:"Watch",FAILED:"Failed break"},STN={"PRE-BREAKOUT":"Pre-breakout",EARLY:"Early",RUNNING:"Running",EXTENDED:"Extended",REBOUND:"Rebound"};
 function riskWord(r){var o=r.v1&&r.v1.odds;if(!o||o.fade==null)return"";return o.fade>=40?'<span class="r">High</span>':o.fade>=20?'<span class="y">Medium</span>':'<span class="g">Low</span>'}
@@ -245,7 +255,8 @@ function renderV2(){
   o+="<h2>"+(k==="ENTRY"?"Entry signals":"Watch signals")+"</h2><div class='mut'>"+x.n+" logged, "+x.done+" with a full hour of results.</div>"+(x.done?"<table><tr><th>Measure</th><th>Result</th></tr>"+
   "<tr><td>Reached +10% within an hour</td><td>"+p(x.up10)+"</td></tr><tr><td>Fell 5% within an hour</td><td>"+p(x.dn5)+"</td></tr><tr><td>Hit +10% before -5%</td><td>"+p(x.up_first)+"</td></tr><tr><td>Reached +20% by next day</td><td>"+p(x.up20)+"</td></tr>"+
   "<tr><td>Median best gain (hour)</td><td>"+p(x.mfe)+"</td></tr><tr><td>Median worst drop (hour)</td><td>"+p(x.mae)+"</td></tr><tr><td>Median price after 60 minutes</td><td>"+p(x.p60)+"</td></tr><tr><td>Median next-day close</td><td>"+p(x.c1)+"</td></tr></table>":"")});
-  var Sn=D.v2snap;if(Sn){o+="<h2>Snapshot learning</h2><div class='mut'>Every shortlisted stock is logged every 15 minutes and judged one hour later on one realistic question: did it gain 3% before losing 2%? "+(Sn.n||0)+" of "+(Sn.need||1500)+" results collected."+(Sn.ok?" Held-out check: AUC "+Sn.auc+(Sn.auc_new!=null?" ("+Sn.auc_new+" on stocks it never saw)":"")+"; the top tenth hit "+Sn.top10+"% against "+Sn.base+"% overall.":(Sn.auc!=null?" Not shown yet: AUC "+Sn.auc+" on newer days is not good enough.":""))+"</div>"}
+  var Sn=D.v2snap;if(Sn&&Sn.by_kind){var bk=Sn.by_kind,kn={ENTRY:"Entry signal",WATCH:"Watch",NONE:"Shortlisted, no signal"};o+="<h2>Do the signals beat no signal?</h2><table><tr><th>Snapshot</th><th>Count</th><th>+3% before -2% in an hour</th><th>Fell 2% first</th></tr>"+["ENTRY","WATCH","NONE"].filter(function(k){return bk[k]}).map(function(k){return"<tr><td>"+kn[k]+"</td><td>"+bk[k].n+"</td><td>"+bk[k].tp3+"%</td><td>"+bk[k].dn2+"%</td></tr>"}).join("")+"</table>"}
+  if(Sn){o+="<h2>Snapshot learning</h2><div class='mut'>Every shortlisted stock is logged every 15 minutes and judged one hour later on one realistic question: did it gain 3% before losing 2%? "+(Sn.n||0)+" of "+(Sn.need||1500)+" results collected."+(Sn.ok?" Held-out check: AUC "+Sn.auc+(Sn.auc_new!=null?" ("+Sn.auc_new+" on stocks it never saw)":"")+"; the top tenth hit "+Sn.top10+"% against "+Sn.base+"% overall.":(Sn.auc!=null?" Not shown yet: AUC "+Sn.auc+" on newer days is not good enough.":""))+"</div>"}
   o+="<div class='mut' style='margin-top:8px'>Measured from the price when the signal was first seen. Learned chances: "+(P.ok?"on":"off until "+(P.need||300)+" finished signals ("+(P.n||0)+" so far)")+".</div>"}
  $("ptr").innerHTML=o||"No signals yet. Results appear after a signal is logged and an hour has passed."}
 async function whyCheck(){var t=($("wq").value||"").trim().toUpperCase().replace(/[^A-Z]/g,""),o=$("wr");if(!t){o.textContent="Type a ticker first.";return}
@@ -290,7 +301,7 @@ async function loadPre(){try{var r=await fetch("https://api.github.com/repos/"+S
  if(!r.ok)return;PRE=await r.json();if(!D)return;var a=D.v2info&&D.v2info.ok&&!D.v2info.skipped?D.v2info.asof:"";
  if(PRE&&PRE.v2info&&(!a||PRE.asof>=a)){D.v2rows=PRE.v2rows;D.v2info=PRE.v2info;D.v2prog=PRE.v2prog;D.v2stats=PRE.v2stats;D.v2snap=PRE.v2snap;D.v2loop=PRE.loop;D.v2asof=PRE.asof}
  renderV2()}catch(e){}}
-load=async function(){await _l0();await loadPre();if(_first&&D){_first=false;if(!D.v2info)setView(1)}await loadBase();await loadHolds()};
+load=async function(){await _l0();await loadPre();if(_first&&D){_first=false;setView(1)}await loadBase();await loadHolds()};
 $("v1").onclick=function(){setView(1)};$("v3").onclick=function(){setView(3)};
 document.addEventListener("click",function(e){var t=e.target;if(t&&t.className==="bb")openBuy(t.getAttribute("data-t"),t.getAttribute("data-k"));
  if(t&&t.className==="hed")openEdit(t.getAttribute("data-t"));
