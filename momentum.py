@@ -105,6 +105,48 @@ def session(now=None):
 if v2 is not None:
     v2.SESSION_HOOK = lambda n: session(n)      # holidays and early closes for the pre-breakout layer too
 
+# ---------- the verdict: what to do with a flagged stock ----------
+# Fixed on Dec 30 from the Dec 9-23 log (662 flags with logged odds): Avoid averaged -10.9% a trade, everything else -0.3%, Candidate +0.2% after costs.
+# The rules are not to be tuned day to day. Judge them around mid-January.
+AVOID_FADE, STOP_PCT, TARGET_PCT, CHASE_PCT = 40, 8, 10, 10
+RISKY_STAGES = ("Extended", "Running")
+
+
+def verdict(stage, sess, odds, dump=False, since=None, pk=None, off=None):
+    """Returns {"v": "AVOID" | "WAIT" | "CANDIDATE", "why": [plain reasons]}. Used for the cards and, with flag-time inputs only, for the track record of each verdict."""
+    odds = odds or {}
+    up, fade = odds.get("up"), odds.get("fade")
+    avoid = []
+    if dump:
+        avoid.append("It rallied and then dropped back from the high" + (f" (peak +{round(pk)}%, now {round(off)}% below)" if pk is not None and off is not None else ""))
+    if stage in RISKY_STAGES:
+        avoid.append(f"Already up a lot ({stage} stage). In the log these faded the most")
+    if sess in ("pre", "post"):
+        avoid.append(("Pre-market" if sess == "pre" else "After-hours") + " flags lost money in the log")
+    if fade is not None and fade >= AVOID_FADE:
+        avoid.append(f"{fade}% of similar flags closed 10% or more lower the next day")
+    if avoid:
+        return {"v": "AVOID", "why": avoid}
+    wait = []
+    if up is None or fade is None:
+        wait.append("The odds are still being learned, so there is nothing to act on yet")
+    else:
+        if up < CAND_UP:
+            wait.append(f"Chance of 10% more is {up}%. A Candidate needs {CAND_UP}% or more")
+    if since is not None and since >= CHASE_PCT:
+        wait.append(f"Already +{since}% since it was flagged. Buying now is chasing")
+    if since is not None and since <= -STOP_PCT:
+        wait.append(f"Already {since}% since it was flagged, at or below the stop level")
+    if wait:
+        return {"v": "WAIT", "why": wait}
+    return {"v": "CANDIDATE", "why": [f"Regular session, chance of 10% more {up}%, fade risk {fade}%"]}
+
+
+def verdict_plan(r):
+    p0 = r.get("first_p") or r.get("p")
+    return {"entry": r["p"], "target": round(p0 * (1 + TARGET_PCT / 100), 4), "stop": round(p0 * (1 - STOP_PCT / 100), 4)}
+
+
 def mins_since_open(now):
     """Minutes after the 9:30 AM Eastern open (negative before it, above 390 after the close)."""
     n = now.astimezone(ET)
@@ -706,7 +748,15 @@ def verify_stats(done, ctl, trade, tstat):
             "next_fade": pct([e["out"]["fade"] for e in dumped]) if dumped else None, "next_med": med([e["out"]["close1"] for e in dumped]) if dumped else None}
     gaps = [e["out"]["gap1"] for e in done if e["out"].get("gap1") is not None]
     gap = {"n": len(gaps), "med": med(gaps), "down5": pct([g <= -5 for g in gaps]), "up5": pct([g >= 5 for g in gaps])} if gaps else None
-    return {"scorecard": score, "by_time": by_time, "by_mkt": by_mkt, "by_cat": by_cat, "path": path, "dump": dump, "gap": gap}
+    vs = {}
+    for e in done:
+        o = e.get("odds")
+        if not o or o.get("up") is None or o.get("fade") is None:
+            continue
+        v = verdict(e.get("stage"), e.get("sess"), o, bool(e.get("dump0")))["v"]
+        vs.setdefault(v, []).append(e)
+    by_verdict = [{"k": k, **tstat2(vs[k])} for k in ("CANDIDATE", "WAIT", "AVOID") if k in vs]
+    return {"by_verdict": by_verdict, "scorecard": score, "by_time": by_time, "by_mkt": by_mkt, "by_cat": by_cat, "path": path, "dump": dump, "gap": gap}
 
 
 # ---------- who holds the stock, and a better guess ----------
@@ -1204,17 +1254,24 @@ def main():
                   "pk": r.get("pk"), "off": r.get("off"), "flow": r.get("flow"), "post": r.get("post"), "prior": r.get("prior")}
         r["first"], r["first_p"], r["first_stage"] = s["ts"], s["p"], s["stage"]
         r["since"] = round((r["p"] / s["p"] - 1) * 100, 1) if s["p"] else None
+        r["verdict"] = verdict(r["stage"], sess, r.get("odds"), bool(r.get("dump")), r["since"], r.get("pk"), r.get("off"))
+        if r["verdict"]["v"] == "CANDIDATE":
+            r["plan"] = verdict_plan(r)
         on_sq = sq.get(r["t"]) if sq.get(r["t"], {}).get("decision") in ("Qualified entry", "Watchlist") else None
         if on_sq:
             r["sq"] = on_sq
         bf = bflags.get(r["t"])
         if bf:
             r["base"] = {"day": bf["day"], "p": bf["p"], "since": round((r["p"] / bf["p"] - 1) * 100, 1) if bf["p"] else None}
-        if not s["alerted"] and r["score"] >= (40 if on_sq else ALERT_SCORE) and r["stage"] != "Extended":
+        learned = r.get("odds") is not None
+        fire = r["verdict"]["v"] == "CANDIDATE" if learned else (r["score"] >= (40 if on_sq else ALERT_SCORE) and r["stage"] != "Extended")     # once the odds exist only Candidates alert
+        if not s["alerted"] and fire:
             s["alerted"] = True
+            pl = r.get("plan")
             alerts.append({"id": f"mom-{r['t']}-{today}", "t": r["t"], "kind": "momentum",
                            "msg": (f"Also on the squeeze list ({on_sq['decision']}, score {on_sq['score']}). " if on_sq else "") +
-                                  f"Watch: {r['stage']}, {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Score {r['score']}." + _odds_txt(r)})
+                                  (f"Candidate (paper test): {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Sell near ${pl['target']}, stop ${pl['stop']}. Small size." if pl else
+                                   f"Watch: {r['stage']}, {r['chg']:+.0f}% on {r['rvol']:.0f}x volume at ${r['p']:.2f}. Score {r['score']}.") + _odds_txt(r)})
     lvc = state.setdefault("lv", {})
     need = [r["t"] for r in rows[:LV_N] if r["t"] not in lvc]
     if need:
